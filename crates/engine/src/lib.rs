@@ -40,6 +40,7 @@ pub mod sysvars;
 pub mod ucs;
 pub mod undoctl;
 pub mod units;
+pub mod user_folders;
 
 use std::sync::Arc;
 

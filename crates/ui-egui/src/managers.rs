@@ -900,13 +900,18 @@ fn page_rows(
                 page.hide_paperspace_objects,
             );
         }
-        option(
-            ui,
-            "plotStamp",
-            crate::tl!("Plot stamp on"),
-            crate::tl!("Drawing, layout, date and time, device, paper and scale along the lower-left edge"),
-            page.plot_stamp,
-        );
+        ui.horizontal(|ui| {
+            option(
+                ui,
+                "plotStamp",
+                crate::tl!("Plot stamp on"),
+                crate::tl!("The fields chosen in Plot Stamp Settings, along the lower-left edge"),
+                page.plot_stamp,
+            );
+            if ui.button(crate::tl!("Plot Stamp Settings...")).clicked() {
+                crate::plotstamp_dlg::request(ui.ctx());
+            }
+        });
         option(ui, "upsideDown", crate::tl!("Plot upside-down"), crate::tl!("Turn the sheet half a turn"), page.upside_down);
     });
     ui.end_row();
@@ -1277,6 +1282,9 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
             let title = app.session.state().map(|s| s.title.clone()).unwrap_or_default();
             let stem = std::path::Path::new(&title).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
             let suggested = format!("{}-{}.{ext}", stem.unwrap_or_else(|| "Drawing".into()), st.target);
+            // Options ▸ Plot and Publish: the default location for plot to file.
+            let folder = cadcraft_engine::user_folders::get(cadcraft_engine::user_folders::Folder::PlotToFile);
+            let suggested = if folder.is_empty() { suggested } else { std::path::Path::new(&folder).join(suggested).to_string_lossy().to_string() };
             // Cancelling the file dialog keeps the Plot dialog open with its settings.
             let _ = app.pick_then(Pick::Save(suggested), move |app, path| {
                 let mut params = params;

@@ -120,6 +120,20 @@ fn printers_are_devices_and_plot_prints() {
     plotters::remember_device("None");
     assert_eq!(plotters::preferred_device().as_deref(), Some("Office HP"));
 
+    // Options ▸ Plot and Publish: "Use as default output device" instead of the last device.
+    plotters::remember_device("DesignJet T650");
+    plotters::set_use_last_plot_settings(false);
+    assert_eq!(plotters::preferred_device().as_deref(), Some("Office HP"), "no default device chosen: the Windows default");
+    plotters::set_default_output_device("cadcraft png");
+    assert_eq!(plotters::preferred_device().as_deref(), Some("CADCraft PNG"));
+    plotters::set_default_output_device("Not Installed");
+    assert_eq!(plotters::preferred_device().as_deref(), Some("Office HP"), "a device that is not installed is skipped");
+    plotters::set_default_output_device("None");
+    assert_eq!(plotters::preferred_device(), None, "None: the dialog stays on None");
+    plotters::set_use_last_plot_settings(true);
+    assert_eq!(plotters::preferred_device().as_deref(), Some("DesignJet T650"), "the last device again");
+    plotters::set_default_output_device("");
+
     // Windows printers are changed and removed in Windows, not with PLOTTERMANAGER.
     let r = s.execute("plottermanager", &json!({ "action": "get", "name": "Office HP" })).unwrap();
     assert_eq!(r["name"], "Office HP");

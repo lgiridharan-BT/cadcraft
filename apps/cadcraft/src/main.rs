@@ -208,7 +208,11 @@ fn services() -> Services {
             file_dialog(&Pick::Pgp(dir.unwrap_or_default().into())).pick_file().map(|p| p.to_string_lossy().to_string())
         })),
         // BridgeTower GP: images and PDF pages to attach, PDFs to import.
-        pick_file: Some(Box::new(|pick: &Pick| file_dialog(pick).pick_file().map(|p| p.to_string_lossy().to_string()))),
+        pick_file: Some(Box::new(|pick: &Pick| {
+            let dialog = file_dialog(pick);
+            let picked = if matches!(pick, Pick::Folder(_)) { dialog.pick_folder() } else { dialog.pick_file() };
+            picked.map(|p| p.to_string_lossy().to_string())
+        })),
     }
 }
 
@@ -230,15 +234,34 @@ fn filters(pick: &Pick) -> Vec<(&'static str, Vec<&'static str>)> {
             (i18n::t("All files"), vec!["*"]),
         ],
         Pick::Pdf(_) => vec![("PDF", vec!["pdf"]), (i18n::t("All files"), vec!["*"])],
+        Pick::Folder(_) => Vec::new(),
+        Pick::Template(_) => vec![
+            (i18n::t("Drawing Template (DWT)"), vec!["dwt"]),
+            (i18n::t("Drawings (DWG, DXF)"), vec!["dwg", "dxf"]),
+            (i18n::t("All files"), vec!["*"]),
+        ],
     }
+}
+
+/// A suggested Save name that carries a folder (Plot to file's default location): the folder to
+/// start in and the bare file name. `None` for a bare name or a folder that does not exist.
+fn save_folder(name: &str) -> Option<(std::path::PathBuf, String)> {
+    let p = std::path::Path::new(name);
+    let dir = p.parent().filter(|d| !d.as_os_str().is_empty() && d.is_dir())?;
+    Some((dir.to_path_buf(), p.file_name()?.to_string_lossy().to_string()))
 }
 
 /// The blocking dialog for `pick` (Windows, Linux, FreeBSD).
 fn file_dialog(pick: &Pick) -> rfd::FileDialog {
     let dialog = filters(pick).iter().fold(rfd::FileDialog::new(), |d, (label, exts)| d.add_filter(*label, exts));
     match pick {
-        Pick::Save(name) => dialog.set_file_name(name),
-        Pick::Lisp(dir) | Pick::Pgp(dir) | Pick::Attach(dir) | Pick::Pdf(dir) if !dir.is_empty() => dialog.set_directory(dir),
+        Pick::Save(name) => match save_folder(name) {
+            Some((dir, file)) => dialog.set_directory(dir).set_file_name(file),
+            None => dialog.set_file_name(name),
+        },
+        Pick::Lisp(dir) | Pick::Pgp(dir) | Pick::Attach(dir) | Pick::Pdf(dir) | Pick::Folder(dir) | Pick::Template(dir) if !dir.is_empty() => {
+            dialog.set_directory(dir)
+        }
         _ => dialog,
     }
 }

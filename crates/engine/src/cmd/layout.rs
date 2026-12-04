@@ -14,6 +14,7 @@ use super::{CommandSpec, bad, bool_or, find_command, point_param, point_value, s
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 use viewports::MviewM;
 
+pub mod plotstamp;
 pub mod plotstyle;
 mod prompts;
 mod viewports;
@@ -98,6 +99,7 @@ pub fn specs() -> Vec<CommandSpec> {
     ]
     .into_iter()
     .chain(plotstyle::specs())
+    .chain(plotstamp::specs())
     .chain(super::plotters::specs())
     .collect()
 }
@@ -930,8 +932,9 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     };
     if let Some(o) = opts.as_object_mut() {
         o.remove("plotStampText");
-        if stamp {
-            o.insert("plotStampText".into(), json!(plot_stamp_text(s, p, &space)));
+        let text = if stamp { plot_stamp_text(s, p, &space) } else { String::new() };
+        if !text.is_empty() {
+            o.insert("plotStampText".into(), json!(text));
         }
     }
     // A system printer (Windows printers and plotters): the sheet goes to the printer.
@@ -969,9 +972,10 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     }
 }
 
-/// The plot stamp, as AutoCAD's default fields: drawing name, layout name, date and time (UTC),
-/// device, paper size and plot scale.
+/// The plot stamp: the fields PLOTSTAMP has on (by default drawing name, layout name, date and
+/// time (UTC), device, paper size and plot scale), then the user-defined fields.
 fn plot_stamp_text(s: &Session, p: &Value, space: &Space) -> String {
+    let f = plotstamp::fields();
     let title = s.state().map(|st| st.title.clone()).unwrap_or_default();
     let page = space.layout().and_then(|n| s.doc().ok()?.layout(n)).map(|l| l.page.clone());
     let device = str_param(p, "device").or(str_param(p, "printer")).map(str::to_string).or_else(|| page.as_ref().map(|pg| pg.device.clone()));
@@ -983,10 +987,29 @@ fn plot_stamp_text(s: &Session, p: &Value, space: &Space) -> String {
     };
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let when = chrono::DateTime::from_timestamp(secs, 0).map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_default();
-    let mut parts = vec![if title.is_empty() { "Drawing".to_string() } else { title }, space.tab_name().to_string(), when];
-    parts.extend(device.filter(|d| !d.trim().is_empty() && !d.eq_ignore_ascii_case("none")));
-    parts.extend(paper.filter(|x| !x.is_empty()));
-    parts.push(format!("Scale {scale}"));
+    let mut parts = Vec::new();
+    if f.drawing {
+        parts.push(if title.is_empty() { "Drawing".to_string() } else { title });
+    }
+    if f.layout {
+        parts.push(space.tab_name().to_string());
+    }
+    if f.date {
+        parts.push(when);
+    }
+    if f.login {
+        parts.extend(Some(plotstamp::login_name()).filter(|n| !n.is_empty()));
+    }
+    if f.device {
+        parts.extend(device.filter(|d| !d.trim().is_empty() && !d.eq_ignore_ascii_case("none")));
+    }
+    if f.paper {
+        parts.extend(paper.filter(|x| !x.is_empty()));
+    }
+    if f.scale {
+        parts.push(format!("Scale {scale}"));
+    }
+    parts.extend([f.user1, f.user2].into_iter().filter(|u| !u.is_empty()));
     parts.join("  |  ").chars().take(400).collect()
 }
 

@@ -43,6 +43,7 @@ mod props;
 pub use blocks::library::{clear_library_cache, list_library, read_library_file};
 pub use dimstyle_cli::usable_dim_style_name;
 pub use draw2::breakline::BreaklineOptions;
+pub use layout::plotstamp;
 /// Plot style tables as a drawing sees them (its own, the Plot Styles folder's, built-in).
 pub use layout::plotstyle as plot_styles;
 pub use props::MatchProps;

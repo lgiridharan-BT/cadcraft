@@ -1,6 +1,19 @@
 use super::{CadApp, Color32, Pos2, Rect, Shape, SnapCycle, SnapHit, Stroke, Tokens, Vec2, Xf, pos2, snap, vec2};
 
-pub(super) fn draw_snap_marker(p: &egui::Painter, at: Pos2, hit: &SnapHit) {
+/// The AutoSnap marker and tooltip for `hit`, as AUTOSNAP's bits 1 (marker) and 2 (tooltip) ask.
+pub(super) fn draw_snap_marker(p: &egui::Painter, at: Pos2, hit: &SnapHit, autosnap: u8) {
+    if autosnap & 1 != 0 {
+        draw_marker_shape(p, at, hit);
+    }
+    if autosnap & 2 != 0 {
+        let galley = p.layout_no_wrap(crate::i18n::t(hit.name).to_string(), crate::theme::small(), Color32::BLACK);
+        let r = Rect::from_min_size(at + vec2(10.0, 10.0), galley.size() + vec2(6.0, 2.0));
+        p.rect_filled(r, 2.0, Color32::from_rgb(0xff, 0xff, 0xe1));
+        p.galley(r.min + vec2(3.0, 1.0), galley, Color32::BLACK);
+    }
+}
+
+fn draw_marker_shape(p: &egui::Painter, at: Pos2, hit: &SnapHit) {
     let t = Tokens::get();
     let s = crate::theme::snap_marker_half();
     let st = Stroke::new(2.0, t.snap);
@@ -56,11 +69,6 @@ pub(super) fn draw_snap_marker(p: &egui::Painter, at: Pos2, hit: &SnapHit) {
             p.line(vec![at + vec2(-s, -s), at + vec2(s, -s), at + vec2(-s, s), at + vec2(s, s), at + vec2(-s, -s)], st);
         }
     }
-    p.text(at + vec2(12.0, 12.0), egui::Align2::LEFT_TOP, crate::i18n::t(hit.name), crate::theme::small(), Color32::BLACK);
-    let galley = p.layout_no_wrap(crate::i18n::t(hit.name).to_string(), crate::theme::small(), Color32::BLACK);
-    let r = Rect::from_min_size(at + vec2(10.0, 10.0), galley.size() + vec2(6.0, 2.0));
-    p.rect_filled(r, 2.0, Color32::from_rgb(0xff, 0xff, 0xe1));
-    p.galley(r.min + vec2(3.0, 1.0), galley, Color32::BLACK);
 }
 
 /// The whole degrees (0–359) a tracking tooltip shows for the path `from` → `to`, measured from
@@ -72,6 +80,7 @@ pub(super) fn tooltip_angle(from: Vec2, to: Vec2, ucs: f64) -> i64 {
 /// Acquired tracking points (small `+`, `//` for a Parallel line), the dotted paths the cursor
 /// is on and the tooltip naming them ("Endpoint: 5.0000 < 90°").
 /// `ucs`: the current UCS's X axis (radians), which the tooltips measure angles from.
+/// `look`: what AUTOSNAP and TRACKPATH show of it.
 pub(super) fn draw_tracking(
     p: &egui::Painter,
     xf: &Xf,
@@ -79,8 +88,9 @@ pub(super) fn draw_tracking(
     track: Option<&snap::tracking::Track>,
     far: f64,
     ucs: f64,
+    look: TrackLook,
 ) {
-    use snap::tracking::{Acquired, PathShape};
+    use snap::tracking::{Acquired, PathKind, PathShape};
     let t = Tokens::get();
     let st = Stroke::new(1.0, t.snap);
     for a in acquired {
@@ -96,8 +106,14 @@ pub(super) fn draw_tracking(
     let Some(tr) = track else { return };
     let mut tips = Vec::new();
     for path in &tr.paths {
+        let polar = path.kind == PathKind::Polar;
+        // TRACKPATH 2: no polar tracking path (it still snaps, and its tooltip still shows).
+        // TRACKPATH 1: other paths run from the point they track to the cursor only.
+        let short = !polar && look.trackpath & 1 != 0;
         // Around the cursor only (a path's origin may be far off screen).
         let pts: Vec<Pos2> = match path.shape {
+            _ if polar && look.trackpath & 2 != 0 => Vec::new(),
+            PathShape::Ray { .. } | PathShape::Line { .. } if short => vec![xf.to_screen(path.from), xf.to_screen(tr.point)],
             PathShape::Ray { origin, dir } => {
                 let back = (tr.point - origin).dot(dir).clamp(0.0, far);
                 vec![xf.to_screen(tr.point - dir * back), xf.to_screen(tr.point + dir * far)]
@@ -113,7 +129,9 @@ pub(super) fn draw_tracking(
                 (0..=96).map(|i| xf.to_screen(e.at_param(t0 - span + span * f64::from(i) / 48.0))).collect()
             }
         };
-        p.extend(Shape::dotted_line(&pts, t.snap, 6.0, 1.0));
+        if pts.len() > 1 {
+            p.extend(Shape::dotted_line(&pts, t.snap, 6.0, 1.0));
+        }
         let (distance, angle) = (cadcraft_engine::units::format_distance(path.from.dist(tr.point), 2, 4), tooltip_angle(path.from, tr.point, ucs));
         tips.push(if path.name == "Polar" {
             crate::tf!("Polar: {distance} < {angle}°", distance = distance, angle = angle)
@@ -129,7 +147,45 @@ pub(super) fn draw_tracking(
         p.line_segment([at + vec2(-4.0, -4.0), at + vec2(4.0, 4.0)], st);
         p.line_segment([at + vec2(4.0, -4.0), at + vec2(-4.0, 4.0)], st);
     }
-    tooltip(p, at + vec2(16.0, 18.0), &tips.join(", "));
+    if look.autosnap & 32 != 0 {
+        tooltip(p, at + vec2(16.0, 18.0), &tips.join(", "));
+    }
+}
+
+/// What the tracking display shows: AUTOSNAP (bit 32: the tracking tooltip) and TRACKPATH bits.
+#[derive(Clone, Copy)]
+pub(super) struct TrackLook {
+    pub autosnap: u8,
+    pub trackpath: u8,
+}
+
+impl TrackLook {
+    pub fn of(st: &cadcraft_engine::Settings) -> TrackLook {
+        TrackLook { autosnap: st.autosnap_display, trackpath: st.trackpath }
+    }
+}
+
+/// APBOX: the object snap aperture box at the crosshair while a point is asked for and object
+/// snaps are on.
+pub(super) fn draw_aperture_box(app: &CadApp, p: &egui::Painter, at: Pos2, ink: Color32) {
+    let st = &app.session.settings;
+    let osnap_on = st.osmode != 0 && st.osmode & snap::mode::OFF == 0;
+    if !st.apbox || !osnap_on || !app.session.current_prompt().as_ref().is_some_and(cadcraft_engine::pointmod::accepts) {
+        return;
+    }
+    let half = st.aperture.clamp(1.0, 50.0) as f32;
+    p.rect_stroke(Rect::from_center_size(at, vec2(half * 2.0, half * 2.0)), 0.0, Stroke::new(1.0, ink), egui::StrokeKind::Middle);
+}
+
+/// Where the crosshair is drawn: on the snap point when AUTOSNAP's magnet (bit 4) is on.
+pub(super) fn magnet(app: &CadApp, xf: &Xf, hover: Pos2) -> Pos2 {
+    match app.canvas.snap {
+        Some(hit) if app.session.settings.autosnap_display & 4 != 0 && app.canvas.cursor.is_some() => {
+            let at = xf.to_screen(hit.point);
+            if at.is_finite() { at } else { hover }
+        }
+        _ => hover,
+    }
 }
 
 /// The rubber-band and snap-adjusted cursor point for the current prompt (the engine's

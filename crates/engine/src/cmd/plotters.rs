@@ -61,12 +61,13 @@ impl PlotterStore {
         }
     }
 
-    /// The `plotters` folder of the CADCraft settings directory ([`crate::settings_dir::current`]).
+    /// The Printer Configuration Search Path the user chose ([`crate::user_folders`]), else the
+    /// `plotters` folder of the CADCraft settings directory ([`crate::settings_dir::current`]).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn settings_folder() -> PlotterStore {
         fn dir() -> std::result::Result<std::path::PathBuf, String> {
-            crate::settings_dir::current()
-                .map(|r| r.join("plotters"))
+            // The Printer Configuration Search Path (Options ▸ Files), else `<settings>/plotters`.
+            crate::user_folders::effective(crate::user_folders::Folder::Plotters)
                 .ok_or_else(|| "there is no settings folder for plotter configurations".to_string())
         }
         /// A plain file name of ours (no separators, no parent references).
@@ -206,11 +207,53 @@ pub fn remember_device(name: &str) {
     }
 }
 
-/// The device a new plot starts on, as AutoCAD's Plot dialog does: the one the last plot used,
-/// else the system's default printer. `None` when there is neither.
+/// The device the last plot used, if one is remembered.
+pub fn last_device() -> Option<String> {
+    LAST_DEVICE.lock().ok().and_then(|g| g.clone())
+}
+
+/// Options ▸ Plot and Publish ▸ "Use as default output device" ("" is the system's default
+/// printer; "None" plots to a PDF file).
+static DEFAULT_DEVICE: Mutex<String> = Mutex::new(String::new());
+/// Options ▸ Plot and Publish ▸ "Use last successful plot settings".
+static USE_LAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// The default output device ("" for the system's default printer).
+pub fn default_output_device() -> String {
+    DEFAULT_DEVICE.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+/// Set the default output device ("" for the system's default printer). Any name is kept, as
+/// AutoCAD keeps a device that is not installed right now; one that is not found is skipped.
+pub fn set_default_output_device(name: &str) {
+    if let Ok(mut g) = DEFAULT_DEVICE.lock() {
+        *g = name.trim().chars().take(260).filter(|c| !c.is_control()).collect();
+    }
+}
+
+/// Whether a new plot starts on the device the last one used.
+pub fn use_last_plot_settings() -> bool {
+    USE_LAST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_use_last_plot_settings(on: bool) {
+    USE_LAST.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The device a new plot starts on, as AutoCAD's Plot dialog does: with "Use last successful
+/// plot settings" the one the last plot used; else the default output device; else the system's
+/// default printer. `None` when there is none of these, or the default output device is "None".
 pub fn preferred_device() -> Option<String> {
-    let last = LAST_DEVICE.lock().ok().and_then(|g| g.clone());
-    if let Some(d) = last.and_then(|n| find_device(&n)) {
+    if use_last_plot_settings()
+        && let Some(d) = last_device().and_then(|n| find_device(&n))
+    {
+        return Some(d.name);
+    }
+    let chosen = default_output_device();
+    if chosen.eq_ignore_ascii_case(NO_DEVICE) {
+        return None;
+    }
+    if let Some(d) = Some(chosen).filter(|c| !c.is_empty()).and_then(|n| find_device(&n)) {
         return Some(d.name);
     }
     let def = system_printers()?.default_printer()?;

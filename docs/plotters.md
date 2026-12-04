@@ -174,3 +174,22 @@ names:
 
 The Plot dialog starts on the device the last plot used, else the Windows default printer, as
 AutoCAD does. "None" (a PDF file) stays in the list.
+
+## Options ▸ Files and Plot and Publish (BridgeTower GP)
+
+- **Printer Configuration Search Path** (Options ▸ Files, `plottersFolder`): where plotter
+  configurations are read from and saved; empty is the settings folder's `plotters`. A shared
+  network folder lets the office use the same configurations.
+- **Plot Style Table Search Path** (`plotStylesFolder`): the Plot Styles folder; empty is the
+  settings folder's `plotstyles`.
+- **Default output device** (Options ▸ Plot and Publish, `defaultOutputDevice`,
+  `useLastPlotSettings`): with "Use last successful plot settings" (the default) the Plot dialog
+  starts on the device the last plot used; with "Use as default output device" on the device
+  chosen there (empty: the Windows default printer; "None": a PDF file). A device that is not
+  installed is skipped. The last device is kept across restarts.
+- **Default location for plot to file** (`plotToFileFolder`): where the Save dialog starts.
+- **Plot Stamp Settings** (PLOTSTAMP, also from the Plot dialog): drawing name, layout name, date
+  and time, login name, device name, paper size, plot scale and two user-defined fields.
+  `plotstamp {"login": true, "user1": "Job 2041"}` sets them from scripts.
+
+These are user settings kept in the profile with the other Options, not in the drawing.

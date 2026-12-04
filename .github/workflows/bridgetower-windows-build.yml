@@ -36,7 +36,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Engine tests (Z / ID and the main suite)
-        run: cargo test --release -p cadcraft-engine --test it --test bt_pdf_and_prompts --test bt_system_printers --test bt_plot_style_folder
+        run: cargo test --release -p cadcraft-engine --test it --test bt_pdf_and_prompts --test bt_system_printers --test bt_plot_style_folder --test bt_plot_options --test bt_options_paths
 
       - name: PDF reader tests
         run: cargo test --release -p cadcraft-io --lib pdf_read

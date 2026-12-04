@@ -1,5 +1,8 @@
 use super::{Deserialize, Serialize, Vec2, snap};
 
+/// AUTOSNAP's display bits (1 marker, 2 tooltip, 4 magnet, 32 tracking tooltip).
+pub const AUTOSNAP_DISPLAY: u8 = 1 | 2 | 4 | 32;
+
 /// Session-level drafting settings. [`Session::drafting_settings`] supplies the active drawing's
 /// snap/grid spacing in the corresponding fields for UI and JSON consumers.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -122,6 +125,14 @@ pub struct Settings {
     /// POLARMODE bits ([`snap::tracking::polarmode`]); polar tracking itself is on while
     /// `polarmode` is (AUTOSNAP bit 8, F10).
     pub polar_flags: u32,
+    /// BridgeTower GP: AUTOSNAP's display bits (1 marker, 2 tooltip, 4 magnet, 32 tracking
+    /// tooltip); bits 8 and 16 are `polarmode` and `otrack`.
+    pub autosnap_display: u8,
+    /// BridgeTower GP: APBOX, the object snap aperture box drawn around the crosshair.
+    pub apbox: bool,
+    /// BridgeTower GP: TRACKPATH bits (1: tracking paths from the tracked point to the cursor
+    /// rather than across the screen; 2: no polar tracking path).
+    pub trackpath: u8,
     /// POLARADDANG: additional polar tracking angles (radians), used with POLARMODE bit 4.
     pub polaraddang: Vec<f64>,
     /// SNAPTYPE 1: snap mode (F9) snaps along tracking paths at POLARDIST steps (PolarSnap)
@@ -199,6 +210,9 @@ impl Default for Settings {
             crossingareacolor: 100,
             selectionareaopacity: 25,
             polar_flags: 0,
+            autosnap_display: AUTOSNAP_DISPLAY,
+            apbox: false,
+            trackpath: 0,
             polaraddang: Vec::new(),
             polarsnap: false,
             polardist: 0.0,

@@ -165,9 +165,18 @@ pub mod folder {
     /// Most tables listed.
     const MAX_TABLES: usize = 500;
 
+    /// The Plot Style Table Search Path (Options ▸ Files), else `<settings>/plotstyles`.
     #[cfg(not(target_arch = "wasm32"))]
     fn dir() -> Option<std::path::PathBuf> {
-        crate::settings_dir::current().map(|r| r.join("plotstyles"))
+        crate::user_folders::effective(crate::user_folders::Folder::PlotStyles)
+    }
+
+    /// The folder's path, where there is one.
+    pub fn path() -> Option<std::path::PathBuf> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return dir();
+        #[cfg(target_arch = "wasm32")]
+        None
     }
 
     /// Whether this build has a Plot Styles folder (a settings directory on a desktop).

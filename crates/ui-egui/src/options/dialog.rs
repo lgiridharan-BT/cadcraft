@@ -12,9 +12,11 @@ use crate::animation::AnimationPref;
 use crate::theme::{ThemePref, Tokens};
 
 /// The tabs: (id in the dialog name, label).
-pub(super) const TABS: [(&str, &str); 6] = [
+pub(super) const TABS: [(&str, &str); 8] = [
+    ("paths", "Files"),
     ("display", "Display"),
     ("files", "Open and Save"),
+    ("plot", "Plot and Publish"),
     ("drafting", "Drafting"),
     ("selection", "Selection"),
     ("preferences", "User Preferences"),
@@ -30,6 +32,7 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool
     let mut changes = Map::new();
     let mut next_tab = None;
     let mut start = None;
+    let mut browse: Option<(crate::Pick, &'static str)> = None;
     let mut close = false;
     let center = ctx.content_rect().center();
     egui::Window::new(crate::tl!("Options"))
@@ -52,6 +55,8 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool
             ui.add_space(4.0);
             let top = ui.cursor().top();
             match tab {
+                "paths" => super::paths_tab::paths(app, ui, &mut changes, &mut browse),
+                "plot" => super::paths_tab::plot_and_publish(app, ui, &mut changes, &mut start, &mut browse),
                 "files" => files(app, ui, &mut changes),
                 "drafting" => drafting(app, ui, &mut changes, &mut start),
                 "selection" => selection(app, ui, &mut changes),
@@ -82,6 +87,9 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, name: &str, open: &mut bool
     }
     if let Some(id) = start {
         app.start(id);
+    }
+    if let Some((pick, key)) = browse {
+        super::paths_tab::browse(app, pick, key);
     }
 }
 
@@ -343,6 +351,8 @@ fn drafting(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>, s
         ui.end_row();
     });
     hint(ui, crate::tl!("The aperture is how near the cursor must come to a point for an object snap to find it."));
+    ui.add_space(6.0);
+    super::paths_tab::autosnap(app, ui, changes);
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.label(crate::tl!("Snap, grid, polar tracking and Dynamic Input:"));

@@ -28,6 +28,13 @@
 //! | `selectionColor` | the colour selected objects are highlighted in: `"#rrggbb"`, or `null` for the theme's |
 //! | `snapMarkerSize` | object snap marker size in points, 5–31 |
 //! | `interfaceScale` | the interface's size, 0.5–3 (1: the system's own) |
+//! | `FONTALT` | the font that replaces a missing one (`""`: the built-in stroke font) |
+//! | `QNEWTEMPLATE` | the template NEW and QNEW start from (`""`: none) |
+//! | `fontFolders` | the user's font folders, searched before the system's (at most 16) |
+//! | `plottersFolder`, `plotStylesFolder` | the Printer Configuration and Plot Style Table search paths: a full folder path, or `""` for the settings folder's `plotters` / `plotstyles` |
+//! | `plotToFileFolder` | where Plot to file suggests saving: a full folder path, or `""` |
+//! | `defaultOutputDevice` | the device a new plot starts on when `useLastPlotSettings` is off or no plot has run yet: a device name, `"None"`, or `""` for the system's default printer |
+//! | `useLastPlotSettings` | a new plot starts on the device the last one used (default true) |
 //!
 //! SAVETIME, SAVEFILEPATH and ISAVEBAK are the engine's save settings, kept with the autosave state
 //! rather than in the profile.
@@ -37,6 +44,7 @@
 //! prefs and restores it with [`CadApp::load_profile`].
 
 mod dialog;
+mod paths_tab;
 
 pub use dialog::dialog;
 
@@ -243,6 +251,21 @@ struct UiChanges {
     right_click_edit: Option<IdleClick>,
     right_click_command: Option<CommandClick>,
     interface_scale: Option<f32>,
+    font_alt: Option<String>,
+    qnew_template: Option<String>,
+    font_folders: Option<Vec<String>>,
+    folders: Vec<(cadcraft_engine::user_folders::Folder, String)>,
+    default_output_device: Option<String>,
+    use_last_plot_settings: Option<bool>,
+}
+
+/// A one-line text setting of at most `max` characters.
+fn line_param(key: &str, v: &Value, max: usize) -> Result<String, String> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|t| t.chars().count() <= max && !t.chars().any(char::is_control))
+        .map(str::to_string)
+        .ok_or_else(|| format!("{key} must be one line of text"))
 }
 
 fn color_param(key: &str, v: &Value) -> Result<Option<Color32>, String> {
@@ -308,6 +331,31 @@ fn parse_ui(key: &str, v: &Value, c: &mut UiChanges) -> Result<bool, String> {
             let p = v.as_str().map(str::trim).filter(|p| p.chars().count() <= MAX_PATH_CHARS && !p.chars().any(char::is_control));
             c.savefilepath = Some(p.ok_or("SAVEFILEPATH must be a folder path")?.to_string());
         }
+        k if k.eq_ignore_ascii_case("FONTALT") => c.font_alt = Some(line_param("FONTALT", v, MAX_PATH_CHARS)?),
+        k if k.eq_ignore_ascii_case("QNEWTEMPLATE") => c.qnew_template = Some(line_param("QNEWTEMPLATE", v, MAX_PATH_CHARS)?),
+        "fontFolders" => {
+            let list = v
+                .as_array()
+                .filter(|a| a.len() <= cadcraft_engine::fonts::ttf::MAX_FONT_DIRS)
+                .ok_or("fontFolders must be a list of at most 16 folders")?;
+            let mut dirs = Vec::new();
+            for d in list {
+                let d = cadcraft_engine::user_folders::check(d.as_str().ok_or("fontFolders must be a list of folder paths")?)
+                    .map_err(|e| format!("fontFolders: {e}"))?;
+                if !d.is_empty() {
+                    dirs.push(d);
+                }
+            }
+            c.font_folders = Some(dirs);
+        }
+        "defaultOutputDevice" => c.default_output_device = Some(line_param(key, v, 260)?),
+        "useLastPlotSettings" => c.use_last_plot_settings = Some(v.as_bool().ok_or("useLastPlotSettings must be true or false")?),
+        k if cadcraft_engine::user_folders::Folder::from_key(k).is_some() => {
+            let f = cadcraft_engine::user_folders::Folder::from_key(k).ok_or("unknown folder")?;
+            let path = cadcraft_engine::user_folders::check(v.as_str().ok_or_else(|| format!("{key} must be a folder path"))?)
+                .map_err(|e| format!("{key}: {e}"))?;
+            c.folders.push((f, path));
+        }
         k if k.eq_ignore_ascii_case("ISAVEBAK") => {
             let on = v.as_bool().or_else(|| v.as_i64().filter(|n| matches!(n, 0 | 1)).map(|n| n == 1));
             c.isavebak = Some(on.ok_or("ISAVEBAK must be 0 or 1")?);
@@ -341,7 +389,61 @@ fn ui_json(app: &CadApp) -> Map<String, Value> {
     m.insert("rightClickDefault".into(), json!(o.right_click_default.as_str()));
     m.insert("rightClickEdit".into(), json!(o.right_click_edit.as_str()));
     m.insert("rightClickCommand".into(), json!(o.right_click_command.as_str()));
+    m.extend(paths_json());
     m
+}
+
+/// Options ▸ Files and Plot and Publish: the search paths, fonts, template and plot defaults.
+fn paths_json() -> Map<String, Value> {
+    use cadcraft_engine::cmd::plotters;
+    let mut m = Map::new();
+    m.insert("FONTALT".into(), json!(cadcraft_engine::fonts::ttf::font_alt()));
+    m.insert("QNEWTEMPLATE".into(), json!(cadcraft_engine::cmd::file::qnew_template()));
+    m.insert("fontFolders".into(), json!(cadcraft_engine::fonts::ttf::font_dirs()));
+    for f in cadcraft_engine::user_folders::Folder::ALL {
+        m.insert(f.key().into(), json!(cadcraft_engine::user_folders::get(f)));
+    }
+    m.insert("defaultOutputDevice".into(), json!(plotters::default_output_device()));
+    m.insert("useLastPlotSettings".into(), json!(plotters::use_last_plot_settings()));
+    m
+}
+
+/// Apply the Files and Plot and Publish settings of `c` (already checked).
+fn apply_paths(c: &UiChanges) {
+    use cadcraft_engine::cmd::plotters;
+    if let Some(f) = &c.font_alt {
+        cadcraft_engine::fonts::ttf::set_font_alt(f);
+    }
+    if let Some(t) = &c.qnew_template {
+        cadcraft_engine::cmd::file::set_qnew_template(t);
+    }
+    if let Some(dirs) = &c.font_folders {
+        cadcraft_engine::fonts::ttf::set_font_dirs(dirs);
+    }
+    for (f, p) in &c.folders {
+        // Checked when parsed.
+        let _ = cadcraft_engine::user_folders::set(*f, p);
+    }
+    if let Some(d) = &c.default_output_device {
+        plotters::set_default_output_device(d);
+    }
+    if let Some(b) = c.use_last_plot_settings {
+        plotters::set_use_last_plot_settings(b);
+    }
+}
+
+/// The Files and Plot and Publish settings back to their defaults (FONTALT stays: the host sets
+/// it at startup).
+fn reset_paths() {
+    use cadcraft_engine::cmd::plotters;
+    cadcraft_engine::cmd::file::set_qnew_template("");
+    cadcraft_engine::fonts::ttf::set_font_dirs::<&str>(&[]);
+    for f in cadcraft_engine::user_folders::Folder::ALL {
+        let _ = cadcraft_engine::user_folders::set(f, "");
+    }
+    plotters::set_default_output_device("");
+    plotters::set_use_last_plot_settings(true);
+    cadcraft_engine::cmd::plotstamp::restore(&json!({"reset": true}));
 }
 
 /// Every preference: the interface's and the engine's profile variables.
@@ -368,7 +470,9 @@ fn run_json(app: &mut CadApp, params: &Value) -> Result<Value, String> {
     app.session.execute("options", &Value::Object(engine)).map_err(|e| e.to_string())?;
     if reset {
         reset_ui(app);
+        reset_paths();
     }
+    apply_paths(&ui);
     if let Some(t) = ui.theme {
         app.ui.theme = t;
     }
@@ -489,6 +593,9 @@ impl CadApp {
             "rightClickEdit": self.options.right_click_edit.as_str(),
             "rightClickCommand": self.options.right_click_command.as_str(),
             "interfaceScale": self.options.interface_scale,
+            "paths": paths_json(),
+            "lastPlotDevice": cadcraft_engine::cmd::plotters::last_device(),
+            "plotStamp": cadcraft_engine::cmd::plotstamp::profile(),
         })
         .to_string()
     }
@@ -549,6 +656,28 @@ impl CadApp {
         if let Some(n) = c.interface_scale {
             self.options.interface_scale = n;
         }
+        restore_paths(&v);
+    }
+}
+
+/// Restore the Files and Plot and Publish settings of a saved profile; each malformed entry is
+/// skipped. FONTALT is restored only where the host set none at startup.
+fn restore_paths(v: &Value) {
+    if let Some(Value::Object(paths)) = v.get("paths") {
+        let mut c = UiChanges::default();
+        for (k, value) in paths {
+            if k.eq_ignore_ascii_case("FONTALT") && !cadcraft_engine::fonts::ttf::font_alt().is_empty() {
+                continue;
+            }
+            let _ = parse_ui(k, value, &mut c);
+        }
+        apply_paths(&c);
+    }
+    if let Some(d) = v.get("lastPlotDevice").and_then(Value::as_str) {
+        cadcraft_engine::cmd::plotters::remember_device(d);
+    }
+    if let Some(stamp) = v.get("plotStamp") {
+        cadcraft_engine::cmd::plotstamp::restore(stamp);
     }
 }
 

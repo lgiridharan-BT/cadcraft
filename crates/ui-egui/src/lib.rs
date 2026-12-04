@@ -66,6 +66,7 @@ pub mod opening;
 pub mod options;
 pub mod palettes;
 pub mod parametric;
+pub mod plotstamp_dlg;
 pub mod plotstyle_editor;
 pub mod plotstyles;
 pub mod quick;
@@ -147,6 +148,9 @@ pub struct UiState {
     pub last_lisp_dir: Option<String>,
     /// The folder the Command Aliases dialog last imported a `.pgp` file from.
     pub last_pgp_dir: Option<String>,
+    /// BridgeTower GP: the Plot Stamp dialog is open (it floats over the dialog that opened it).
+    #[serde(skip)]
+    pub plot_stamp_open: bool,
 }
 
 /// A DXF/DWG file version (2000 … 2018).
@@ -227,6 +231,7 @@ impl Default for UiState {
             last_attach_dir: None,
             last_lisp_dir: None,
             last_pgp_dir: None,
+            plot_stamp_open: false,
         }
     }
 }
@@ -251,7 +256,8 @@ pub struct Services {
     pub no_file_system: bool,
     /// Pick a `.pgp` alias file, starting in the folder given (the last import's).
     pub pick_pgp: Option<Box<dyn Fn(Option<&str>) -> Option<String>>>,
-    /// BridgeTower GP: the other file dialogs ([`Pick::Attach`], [`Pick::Pdf`]).
+    /// BridgeTower GP: the other file dialogs ([`Pick::Attach`], [`Pick::Pdf`], [`Pick::Template`])
+    /// and the folder dialog ([`Pick::Folder`]).
     pub pick_file: Option<Box<dyn Fn(&Pick) -> Option<String>>>,
 }
 
@@ -267,6 +273,11 @@ pub enum Pick {
     Attach(String),
     /// BridgeTower GP: a PDF file to import (PDFIMPORT), starting in the folder given.
     Pdf(String),
+    /// BridgeTower GP: a folder (Options ▸ Files and Plot and Publish), starting in the one given.
+    Folder(String),
+    /// BridgeTower GP: a drawing template for QNEWTEMPLATE (Options ▸ Files), starting in the
+    /// folder given.
+    Template(String),
 }
 
 /// Shows a file dialog without waiting for it and calls the callback (from any thread) with the
@@ -488,7 +499,7 @@ impl CadApp {
             Pick::Save(_) => self.services.pick_save.is_some(),
             Pick::Lisp(_) => self.services.pick_lisp.is_some(),
             Pick::Pgp(_) => self.services.pick_pgp.is_some(),
-            Pick::Attach(_) | Pick::Pdf(_) => self.services.pick_file.is_some(),
+            Pick::Attach(_) | Pick::Pdf(_) | Pick::Folder(_) | Pick::Template(_) => self.services.pick_file.is_some(),
         };
         if !available {
             return None;
@@ -521,7 +532,7 @@ impl CadApp {
             Pick::Save(name) => self.services.pick_save.as_ref().and_then(|f| f(name)),
             Pick::Lisp(dir) => self.services.pick_lisp.as_ref().and_then(|f| f(dir)),
             Pick::Pgp(dir) => self.services.pick_pgp.as_ref().and_then(|f| f(Some(dir.as_str()).filter(|d| !d.is_empty()))),
-            Pick::Attach(_) | Pick::Pdf(_) => self.services.pick_file.as_ref().and_then(|f| f(&pick)),
+            Pick::Attach(_) | Pick::Pdf(_) | Pick::Folder(_) | Pick::Template(_) => self.services.pick_file.as_ref().and_then(|f| f(&pick)),
         };
         Some(match path {
             Some(path) => then(self, path),

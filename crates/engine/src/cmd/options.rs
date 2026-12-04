@@ -15,6 +15,8 @@ use crate::{Result, Session, Settings};
 pub const PROFILE_VARS: &[&str] = &[
     "OSMODE",
     "AUTOSNAP",
+    "APBOX",
+    "TRACKPATH",
     "POLARMODE",
     "POLARANG",
     "POLARADDANG",
