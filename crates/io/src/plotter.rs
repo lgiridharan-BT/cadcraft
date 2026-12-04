@@ -5,8 +5,6 @@
 //! (capped at [`MAX_PNG_PIXELS`]), with the plot style table and lineweights as PDF uses them.
 //! SVG shows the sheet of a layout or the model-space extents.
 
-use std::sync::Arc;
-
 use cadcraft_color::Rgb;
 use cadcraft_doc::{Drawing, Space};
 use cadcraft_geom::{Bounds2, Vec2};
@@ -72,6 +70,8 @@ struct Raster {
     keep: Option<((f64, f64), (f64, f64))>,
     /// Pixels per inch the plot was drawn at.
     dpi: f64,
+    /// Plot upside-down: the image is turned half a turn.
+    upside_down: bool,
 }
 
 /// Lay out a raster plot at `dpi`; `cap` keeps the image within [`MAX_PNG_PIXELS`] (PNG files).
@@ -90,7 +90,9 @@ fn raster_plot(d: &Drawing, space: &Space, opts: &Value, dpi: f64, cap: bool) ->
     let px = |v: f64| (v * k).round().clamp(1.0, limit) as u32;
     let (width, height) = (px(sheet.size.x), px(sheet.size.y));
     let lineweights = o.lineweights.unwrap_or(if space.is_paper() { page.lineweights } else { true });
-    let table = cadcraft_doc::plot_style_table(d, &page.plot_style_table).map(Arc::new);
+    let table = pdf::plot_table(d, &page);
+    let ordered = pdf::plot_drawing(d, space, &page, None);
+    let d = ordered.as_ref();
     // Paper units per drawing unit: the fitted scale for model space or a fitted layout, else the
     // `scale` option or 1:1, as PDF plots it.
     let fit = matches!(space, Space::Model) || o.fit == Some(true);
@@ -106,19 +108,24 @@ fn raster_plot(d: &Drawing, space: &Space, opts: &Value, dpi: f64, cap: bool) ->
     let tolerance = (0.2 / (k * est)).max(1e-9);
     let transparency = o.plot_transparency.unwrap_or(page.plot_transparency);
     let ropts = cadcraft_render::Options { tolerance, lineweights, plot_style_table: table, transparency, ..cadcraft_render::Options::default() };
-    let mut list = cadcraft_render::build_plot(d, space, &ropts);
+    let list = cadcraft_render::build_plot(d, space, &ropts);
     let half = Vec2::new(f64::from(width), f64::from(height)) / (2.0 * k);
     let b = window.unwrap_or(list.bounds);
     let s = if fit { fit_scale(&b, &sheet, &o) } else { est };
-    // Plot style ends, joins and fill patterns at the plot scale, as PDF draws them (a layout's
-    // are already drawn).
-    cadcraft_render::pen::apply(&mut list, s * sheet.unit_mm);
     let (from, to) = if placed {
         // A window is placed like model space, whatever the space (as in PDF).
         pdf::placement(if window.is_some() { &Space::Model } else { space }, &b, fit, &sheet, &o)
     } else {
         (Vec2::ZERO, Vec2::ZERO)
     };
+    // The plot stamp is drawn with the plot, where the mapping puts the printable area's corner.
+    let mut list = match &o.stamp {
+        Some(text) => cadcraft_render::build_plot(&pdf::plot_drawing(d, space, &page, Some((text, &sheet, from, s, to))), space, &ropts),
+        None => list,
+    };
+    // Plot style ends, joins and fill patterns at the plot scale, as PDF draws them (a layout's
+    // are already drawn).
+    cadcraft_render::pen::apply(&mut list, s * sheet.unit_mm);
     // The world point at the image centre, mapped through the same paper origin as PDF.
     let center = from + (half - to) / s;
     let view = raster::View { center, scale: k * s, width, height };
@@ -128,7 +135,7 @@ fn raster_plot(d: &Drawing, space: &Space, opts: &Value, dpi: f64, cap: bool) ->
     let ph = f64::from(height);
     let pr = &sheet.printable;
     let keep = placed.then_some(((pr.min.x * k, ph - pr.max.y * k), (pr.max.x * k, ph - pr.min.y * k)));
-    Ok(Raster { list, view, ro, keep, dpi: dpi * shrink })
+    Ok(Raster { list, view, ro, keep, dpi: dpi * shrink, upside_down: page.upside_down })
 }
 
 fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
@@ -137,6 +144,10 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let mut pm = raster::render(&r.list, &r.view, &r.ro).ok_or_else(|| IoError::Format("render failed".into()))?;
     if let Some((a, b)) = r.keep {
         raster::blank_outside_pixels(&mut pm, a, b);
+    }
+    if r.upside_down {
+        // Half a turn: the pixels in reverse order.
+        pm.pixels_mut().reverse();
     }
     raster::encode_png(&pm).ok_or_else(|| IoError::Format("render failed".into()))
 }
@@ -187,15 +198,20 @@ pub fn print_tiles(
         let mut x = 0;
         while x < sheet.width {
             let tw = tile.min(sheet.width - x);
+            // Upside-down: the tile at (x, y) of the turned sheet is the one opposite it, turned.
+            let (sx, sy) = if r.upside_down { (sheet.width - x - tw, sheet.height - y - th) } else { (x, y) };
             // The tile's view: the sheet's view moved so the tile's centre is the image centre.
-            let cx = f64::from(x) + f64::from(tw) / 2.0 - w / 2.0;
-            let cy = f64::from(y) + f64::from(th) / 2.0 - h / 2.0;
+            let cx = f64::from(sx) + f64::from(tw) / 2.0 - w / 2.0;
+            let cy = f64::from(sy) + f64::from(th) / 2.0 - h / 2.0;
             let center = r.view.center + Vec2::new(cx / r.view.scale, -cy / r.view.scale);
             let view = raster::View { center, scale: r.view.scale, width: tw, height: th };
             let mut pm = raster::render(&r.list, &view, &r.ro).ok_or_else(|| IoError::Format("render failed".into()))?;
             if let Some((a, b)) = r.keep {
-                let (ox, oy) = (f64::from(x), f64::from(y));
+                let (ox, oy) = (f64::from(sx), f64::from(sy));
                 raster::blank_outside_pixels(&mut pm, (a.0 - ox, a.1 - oy), (b.0 - ox, b.1 - oy));
+            }
+            if r.upside_down {
+                pm.pixels_mut().reverse();
             }
             let mut blank = true;
             let mut bgra = Vec::with_capacity(tw as usize * th as usize * 4);
@@ -229,7 +245,7 @@ fn svg(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     // fills at the scale that fits the window (or the extents) on the device's paper.
     let (sheet, page) = sheet(d, space, &o)?;
     let window = o.window.filter(|w| !w.is_empty());
-    let table = cadcraft_doc::plot_style_table(d, &page.plot_style_table).map(Arc::new);
+    let table = pdf::plot_table(d, &page);
     let lineweights = o.lineweights.unwrap_or(true);
     let est = fit_scale(&window.unwrap_or_else(|| d.extents(space)), &sheet, &o);
     // Chord tolerance: about 0.05 mm on paper.
@@ -520,5 +536,95 @@ mod tests {
         // A failing sink stops the print with its error.
         let e = print_tiles(&d, &Space::Model, &opts, 100.0, 300, &mut |_, _| Err("paper jam".into())).err().unwrap();
         assert!(e.to_string().contains("paper jam"), "{e}");
+    }
+
+    /// AutoCAD's Plot options (BridgeTower GP): upside-down, "Plot with plot styles" off, the
+    /// plot stamp, and the flags kept through DXF.
+    #[test]
+    fn plot_options_upside_down_styles_off_stamp_and_dxf() {
+        use cadcraft_color::Color;
+        use cadcraft_doc::{Lineweight, PlotStyleTable};
+        let mut d = Drawing::new_metric();
+        let red = Common { color: Color::Index(1), lineweight: Lineweight::Mm100(100), ..Common::default() };
+        d.add(&Space::Model, red, EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(100.0, 0.0, 0.0) })).unwrap();
+        d.add(&Space::Model, Common::default(), EntityKind::Line(Line { a: Vec3::new(0.0, 50.0, 0.0), b: Vec3::new(30.0, 50.0, 0.0) })).unwrap();
+        d.plot_style_tables.push(PlotStyleTable::color_dependent("black.ctb", "", |_| {
+            Some(cadcraft_doc::PlotStyle { color: Some(Rgb(0, 0, 0)), ..cadcraft_doc::PlotStyle::default() })
+        }));
+        let base = json!({"output": "png", "resolution": 60, "width": 210, "height": 297, "landscape": true, "margins": [5, 5, 5, 5], "plotStyleTable": "black.ctb"});
+        let png = |extra: Value| {
+            let mut o = base.clone();
+            for (k, v) in extra.as_object().unwrap() {
+                o[k] = v.clone();
+            }
+            crate::raster::decode(&plot(&d, &Space::Model, &o).unwrap()).unwrap()
+        };
+        let count = |img: &cadcraft_doc::Raster, want: [u8; 3]| img.rgba().chunks(4).filter(|p| p[..3] == want).count();
+        // The table prints red black; "Plot with plot styles" off keeps red.
+        let normal = png(json!({}));
+        assert!(count(&normal, [0, 0, 0]) > 100 && count(&normal, [255, 0, 0]) == 0);
+        let own = png(json!({"plotWithPlotStyles": false}));
+        assert!(count(&own, [255, 0, 0]) > 100, "objects keep their own colour");
+        // Upside-down is the same picture turned half a turn.
+        let turned = png(json!({"upsideDown": true}));
+        let rev: Vec<&[u8]> = normal.rgba().chunks(4).rev().collect();
+        assert!(turned.rgba().chunks(4).zip(rev).all(|(a, b)| a == b), "half a turn");
+        // Printed tiles turn the same way.
+        let mut o = base.clone();
+        o["upsideDown"] = json!(true);
+        let (w, _) = (turned.width(), turned.height());
+        let mut checked = 0;
+        print_tiles(&d, &Space::Model, &o, 60.0, 200, &mut |_, t| {
+            for row in 0..t.height {
+                for col in 0..t.width {
+                    let src = ((row * t.width + col) * 4) as usize;
+                    let dst = (((t.y + row) * w + t.x + col) * 4) as usize;
+                    assert_eq!([t.bgra[src + 2], t.bgra[src + 1], t.bgra[src]], turned.rgba()[dst..dst + 3], "tile at {},{}", t.x, t.y);
+                    checked += 1;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(checked > 0);
+        // The plot stamp adds text near the printable area's lower-left corner.
+        let stamped = png(json!({"plotStampText": "Drawing1  |  Model  |  2026-12-04 19:00 UTC"}));
+        let dark = |img: &cadcraft_doc::Raster, x0: u32, x1: u32, y0: u32, y1: u32| {
+            let mut n = 0;
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let i = ((y * img.width() + x) * 4) as usize;
+                    n += usize::from(img.rgba()[i] < 128);
+                }
+            }
+            n
+        };
+        let (iw, ih) = (stamped.width(), stamped.height());
+        let corner = |img| dark(img, 0, iw / 3, ih - ih / 12, ih);
+        assert!(corner(&stamped) > corner(&normal) + 20, "stamp text in the lower-left corner: {} vs {}", corner(&stamped), corner(&normal));
+
+        // The page setup's flags survive DXF: hide paperspace (8), plot styles (32), paperspace
+        // last (512) and upside-down (rotation 2/3).
+        let mut d2 = Drawing::new_metric();
+        let p = &mut d2.layouts[0].page;
+        p.hide_paperspace_objects = true;
+        p.plot_with_plot_styles = false;
+        p.plot_paperspace_last = false;
+        p.upside_down = true;
+        p.landscape = true;
+        let bytes = crate::write(&d2, "t.dxf").unwrap();
+        let back = crate::read(&bytes, "t.dxf").unwrap();
+        let q = &back.layouts[0].page;
+        assert_eq!(
+            (q.hide_paperspace_objects, q.plot_with_plot_styles, q.plot_paperspace_last, q.upside_down, q.landscape),
+            (true, false, false, true, true)
+        );
+        let plain = crate::read(&crate::write(&Drawing::new_metric(), "t.dxf").unwrap(), "t.dxf").unwrap();
+        let q = &plain.layouts[0].page;
+        assert_eq!(
+            (q.hide_paperspace_objects, q.plot_with_plot_styles, q.plot_paperspace_last, q.upside_down),
+            (false, true, true, false),
+            "defaults unchanged"
+        );
     }
 }

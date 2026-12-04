@@ -14,6 +14,10 @@ fn drawing(flags: i64) -> Drawing {
         lineweights: flags & 128 != 0,
         center: flags & 4 != 0,
         show_plot_styles: flags & 2 != 0,
+        // BridgeTower GP: the reader also sets the Plot options from flags 8, 32 and 512.
+        hide_paperspace_objects: flags & 8 != 0,
+        plot_with_plot_styles: flags & 32 != 0,
+        plot_paperspace_last: flags & 512 != 0,
         file_plot_flags: Some(flags),
         ..PageSetup::default()
     };

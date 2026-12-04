@@ -189,6 +189,32 @@ pub trait SystemPrinters: Send + Sync {
     fn properties(&self, printer: &str) -> std::result::Result<bool, String>;
     /// Print a sheet; returns a summary (`printer`, `copies`, `dpi`…).
     fn print(&self, job: &PrintJob) -> std::result::Result<Value, String>;
+    /// The system's default printer, if it has one.
+    fn default_printer(&self) -> Option<String> {
+        None
+    }
+}
+
+/// The device the last plot of this session used (Plot dialog), offered first next time.
+static LAST_DEVICE: Mutex<Option<String>> = Mutex::new(None);
+
+/// Remember `name` as the device the last plot used (`None`/empty forgets it).
+pub fn remember_device(name: &str) {
+    if let Ok(mut g) = LAST_DEVICE.lock() {
+        let n = name.trim();
+        *g = (!n.is_empty() && !n.eq_ignore_ascii_case(NO_DEVICE)).then(|| n.to_string());
+    }
+}
+
+/// The device a new plot starts on, as AutoCAD's Plot dialog does: the one the last plot used,
+/// else the system's default printer. `None` when there is neither.
+pub fn preferred_device() -> Option<String> {
+    let last = LAST_DEVICE.lock().ok().and_then(|g| g.clone());
+    if let Some(d) = last.and_then(|n| find_device(&n)) {
+        return Some(d.name);
+    }
+    let def = system_printers()?.default_printer()?;
+    system_devices().into_iter().find(|c| c.name.eq_ignore_ascii_case(def.trim())).map(|c| c.name)
 }
 
 static SYSTEM_PRINTERS: OnceLock<Box<dyn SystemPrinters>> = OnceLock::new();
@@ -547,6 +573,7 @@ fn summary(c: &PlotterConfig) -> Value {
         "description": c.description,
         "output": c.output.as_str(),
         "builtin": is_builtin(&c.name),
+        "system": c.system,
         "papers": c.papers.len(),
         "defaultPaper": c.default_paper,
     })
@@ -693,6 +720,12 @@ fn run_plottermanager(_s: &mut Session, p: &Value) -> Result<Value> {
             if is_builtin(&name) {
                 return Err(bad(cmd, format!("`{name}` is built in: make a copy with action new, from `{name}`")));
             }
+            if is_system_printer(&name) {
+                return Err(bad(
+                    cmd,
+                    format!("`{name}` is a Windows printer: change it in its Properties, or make a copy with action new, from `{name}`"),
+                ));
+            }
             let mut c = find_device(&name).ok_or_else(|| unknown_device(cmd, &name))?;
             edit_device(cmd, &mut c, p)?;
             if c.papers.is_empty() {
@@ -707,6 +740,9 @@ fn run_plottermanager(_s: &mut Session, p: &Value) -> Result<Value> {
             if is_builtin(&name) {
                 return Err(bad(cmd, format!("`{name}` is built in and can't be deleted")));
             }
+            if is_system_printer(&name) {
+                return Err(bad(cmd, format!("`{name}` is a Windows printer: remove it in Windows Settings")));
+            }
             let c = find_device(&name).ok_or_else(|| unknown_device(cmd, &name))?;
             let file = cadcraft_doc::plotter_file_name(&c.name).ok_or_else(|| bad(cmd, "the plotter has no name"))?;
             (store().delete)(&file).map_err(|e| bad(cmd, e))?;
@@ -718,8 +754,8 @@ fn run_plottermanager(_s: &mut Session, p: &Value) -> Result<Value> {
             if let Some(n) = str_param(p, "name").map(str::trim).filter(|n| !n.is_empty()) {
                 c.name = n.chars().take(cadcraft_doc::MAX_PLOTTER_NAME).collect();
             }
-            if is_builtin(&c.name) {
-                return Err(bad(cmd, format!("`{}` is a built-in plotter's name: pass another `name`", c.name)));
+            if is_builtin(&c.name) || is_system_printer(&c.name) {
+                return Err(bad(cmd, format!("`{}` is a built-in plotter's or a Windows printer's name: pass another `name`", c.name)));
             }
             if c.papers.is_empty() {
                 return Err(bad(cmd, "the plotter configuration has no papers"));

@@ -20,7 +20,8 @@ use windows::Win32::Graphics::Gdi::{
     SetBrushOrgEx, SetStretchBltMode, StretchDIBits, VERTRES,
 };
 use windows::Win32::Graphics::Printing::{
-    ClosePrinter, DocumentPropertiesW, EnumPrintersW, OpenPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_4W,
+    ClosePrinter, DocumentPropertiesW, EnumPrintersW, GetDefaultPrinterW, OpenPrinterW, PRINTER_ENUM_CONNECTIONS, PRINTER_ENUM_LOCAL, PRINTER_HANDLE,
+    PRINTER_INFO_4W,
 };
 use windows::Win32::Storage::Xps::{
     AbortDoc, DC_PAPERNAMES, DC_PAPERS, DC_PAPERSIZE, DOCINFOW, DeviceCapabilitiesW, EndDoc, EndPage, StartDocW, StartPage,
@@ -112,6 +113,19 @@ impl Printers {
 impl SystemPrinters for Printers {
     fn printers(&self) -> Vec<PlotterConfig> {
         self.snapshot().into_iter().map(|p| p.config).collect()
+    }
+
+    fn default_printer(&self) -> Option<String> {
+        let mut len = 0u32;
+        // SAFETY: a size query: no buffer, a valid length pointer.
+        let _ = unsafe { GetDefaultPrinterW(None, &mut len) };
+        if len == 0 || len > 4096 {
+            return None;
+        }
+        let mut buf = vec![0u16; len as usize];
+        // SAFETY: `buf` holds `len` characters, as the call asked for.
+        let ok = unsafe { GetDefaultPrinterW(Some(PWSTR(buf.as_mut_ptr())), &mut len) };
+        ok.as_bool().then(|| from_wide(&buf)).filter(|n| !n.is_empty())
     }
 
     fn properties(&self, printer: &str) -> Result<bool, String> {

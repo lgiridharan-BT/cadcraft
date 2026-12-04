@@ -103,6 +103,14 @@ pub struct PdfOptions {
     /// Plot objects with their transparency (PDF alpha). `None` = the page setup's "Plot
     /// transparency" (off for model space).
     pub plot_transparency: Option<bool>,
+    /// "Plot with plot styles" (`None`: the page setup's).
+    pub plot_with_plot_styles: Option<bool>,
+    /// "Plot upside-down" (`None`: the page setup's).
+    pub upside_down: Option<bool>,
+    /// "Plot paperspace last" (`None`: the page setup's).
+    pub plot_paperspace_last: Option<bool>,
+    /// The plot stamp's text, printed along the printable area's lower-left edge.
+    pub stamp: Option<String>,
 }
 
 impl Default for PdfOptions {
@@ -127,6 +135,10 @@ impl Default for PdfOptions {
             margins: None,
             hyperlinks: true,
             plot_transparency: None,
+            plot_with_plot_styles: None,
+            upside_down: None,
+            plot_paperspace_last: None,
+            stamp: None,
         }
     }
 }
@@ -163,6 +175,10 @@ impl PdfOptions {
             margins: margins(v.get("margins")),
             hyperlinks: v.get("hyperlinks").and_then(Value::as_bool).unwrap_or(true),
             plot_transparency: v.get("plotTransparency").and_then(Value::as_bool),
+            plot_with_plot_styles: v.get("plotWithPlotStyles").and_then(Value::as_bool),
+            upside_down: v.get("upsideDown").and_then(Value::as_bool),
+            plot_paperspace_last: v.get("plotPaperspaceLast").and_then(Value::as_bool),
+            stamp: v.get("plotStampText").and_then(Value::as_str).map(|s| s.chars().take(400).collect()).filter(|s: &String| !s.trim().is_empty()),
         }
     }
 }
@@ -312,6 +328,15 @@ pub fn page_for(d: &Drawing, space: &Space, o: &PdfOptions) -> Result<PageSetup>
     if let Some(t) = &o.plot_style_table {
         page.plot_style_table = t.clone();
     }
+    if let Some(v) = o.plot_with_plot_styles {
+        page.plot_with_plot_styles = v;
+    }
+    if let Some(v) = o.upside_down {
+        page.upside_down = v;
+    }
+    if let Some(v) = o.plot_paperspace_last {
+        page.plot_paperspace_last = v;
+    }
     // The plot device's margins bound a model-space plot (a layout's come with its page setup).
     if let (Space::Model, Some(m)) = (space, o.margins) {
         page.margins_mm = m;
@@ -339,6 +364,61 @@ impl Map {
     fn pt(&self, p: Vec2) -> Vec2 {
         ((p - self.from) * self.s + self.to) * self.k
     }
+}
+
+/// The plot style table a plot uses: none when "Plot with plot styles" is off (BridgeTower GP).
+pub(crate) fn plot_table(d: &Drawing, page: &PageSetup) -> Option<std::sync::Arc<cadcraft_doc::PlotStyleTable>> {
+    if page.plot_with_plot_styles { cadcraft_doc::plot_style_table(d, &page.plot_style_table).map(std::sync::Arc::new) } else { None }
+}
+
+/// Plot stamp text height (mm on paper) and its distance from the printable area's corner.
+const STAMP_MM: f64 = 2.5;
+const STAMP_INSET_MM: f64 = 2.0;
+
+/// The drawing as plotted (BridgeTower GP): a layout's own objects ordered for "Plot paperspace
+/// last" (on: the viewports first, the sheet's objects over them; off: the sheet's objects
+/// first), and the plot stamp added as text at the printable area's lower-left corner, given
+/// the world-to-paper mapping `paper = (world - from) * s + to` (paper units of `unit_mm`).
+pub(crate) fn plot_drawing<'a>(
+    d: &'a Drawing,
+    space: &Space,
+    page: &PageSetup,
+    stamp: Option<(&str, &Sheet, Vec2, f64, Vec2)>,
+) -> std::borrow::Cow<'a, Drawing> {
+    let mut out = std::borrow::Cow::Borrowed(d);
+    if let Some(n) = space.layout()
+        && d.layout(n).is_some_and(|l| l.entities.iter().any(|e| matches!(e.kind, cadcraft_doc::EntityKind::Viewport(_))))
+    {
+        let last = page.plot_paperspace_last;
+        if let Some(l) = out.to_mut().layouts.iter_mut().find(|l| l.name == n) {
+            l.entities.sort_by_key(|e| matches!(e.kind, cadcraft_doc::EntityKind::Viewport(_)) != last);
+        }
+    }
+    if let Some((text, sheet, from, s, to)) = stamp
+        && s.is_finite()
+        && s > 0.0
+    {
+        let inset = Vec2::new(STAMP_INSET_MM, STAMP_INSET_MM) / sheet.unit_mm;
+        let at = (sheet.printable.min + inset - to) / s + from;
+        let height = STAMP_MM / sheet.unit_mm / s;
+        if at.is_finite() && height.is_finite() && height > 0.0 {
+            let t = cadcraft_doc::Text {
+                insert: cadcraft_geom::Vec3::new(at.x, at.y, 0.0),
+                align_pt: None,
+                height,
+                value: text.to_string(),
+                rotation: 0.0,
+                width_factor: 1.0,
+                oblique: 0.0,
+                style: "Standard".into(),
+                halign: Default::default(),
+                valign: Default::default(),
+            };
+            let common = cadcraft_doc::Common { color: cadcraft_color::Color::Index(7), ..cadcraft_doc::Common::default() };
+            let _ = out.to_mut().add(space, common, cadcraft_doc::EntityKind::Text(t));
+        }
+    }
+    out
 }
 
 /// Write a one-page vector PDF of a space.
@@ -512,6 +592,8 @@ struct SheetPage {
     layers: Vec<u32>,
     /// Link annotations: rectangle in points and target.
     links: Vec<(Bounds2, String)>,
+    /// Plot upside-down: the page is drawn turned half a turn.
+    upside_down: bool,
     /// Page label: the layout name.
     label: String,
 }
@@ -551,7 +633,9 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
     let unit_mm = paper::page_unit_mm(d, &page);
     let sheet = Sheet::from_page(&page, unit_mm);
     let lineweights = o.lineweights.unwrap_or(if space.is_paper() { page.lineweights } else { true });
-    let plot_style_table = cadcraft_doc::plot_style_table(d, &page.plot_style_table).map(std::sync::Arc::new);
+    let plot_style_table = plot_table(d, &page);
+    let ordered = plot_drawing(d, space, &page, None);
+    let d = ordered.as_ref();
     let ropts = cadcraft_render::Options {
         transparency: o.plot_transparency.unwrap_or(page.plot_transparency),
         tolerance: 0.001,
@@ -576,7 +660,7 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
     let tolerance = if tol.is_finite() && tol > 0.0 { tol } else { ropts.tolerance };
     // Relative point sizes follow the plotted window (else the extents).
     let view_height = window.map(|w| w.height()).unwrap_or(0.0);
-    let list = cadcraft_render::build_plot(d, space, &cadcraft_render::Options { tolerance, view_height, ..ropts });
+    let list = cadcraft_render::build_plot(d, space, &cadcraft_render::Options { tolerance, view_height, ..ropts.clone() });
     let b = window.unwrap_or(list.bounds);
     let s = plot_scale(&b, &sheet, fit, o.scale);
     // A layout plotted over a window is placed like model space: the window on the printable area.
@@ -587,6 +671,14 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
         Map { from, s, to, k }
     } else {
         Map { from: Vec2::ZERO, s, to: Vec2::ZERO, k }
+    };
+    // The plot stamp is drawn with the plot, where the mapping puts the printable area's corner.
+    let list = match &o.stamp {
+        Some(text) => {
+            let stamped = plot_drawing(d, space, &page, Some((text, &sheet, map.from, map.s, map.to)));
+            cadcraft_render::build_plot(&stamped, space, &cadcraft_render::Options { tolerance, view_height, ..ropts })
+        }
+        None => list,
     };
     // Plot style ends, joins and fill patterns at the plot scale (a layout's are already drawn).
     let mut list = list;
@@ -604,7 +696,8 @@ fn sheet(d: &Drawing, space: &Space, o: &PdfOptions, links_to: &[(Handle, String
         }
     }
     let links = links(&list, &map, &clip_pt, links_to);
-    Ok(SheetPage { media, list, map, clip_pt, layers, links, label: sheet_name(space) })
+    let links = if page.upside_down { links.into_iter().map(|(r, u)| (Bounds2::new(media - r.max, media - r.min), u)).collect() } else { links };
+    Ok(SheetPage { media, list, map, clip_pt, layers, links, label: sheet_name(space), upside_down: page.upside_down })
 }
 
 /// Source and destination origins for the shared model-space PDF/PNG placement behavior.
@@ -763,8 +856,13 @@ fn write_page(doc: &mut kr::Document, p: &SheetPage, groups: &Groups, fonts: &mu
         page.add_annotation(Annotation::new_link(link, None));
     }
     let mut surface = page.surface();
-    // The surface's y axis points down; flip it so we draw in PDF points (y up).
-    surface.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, h));
+    // The surface's y axis points down; flip it so we draw in PDF points (y up). Upside-down
+    // turns the sheet half a turn as well.
+    if p.upside_down {
+        surface.push_transform(&Transform::from_row(-1.0, 0.0, 0.0, 1.0, w, 0.0));
+    } else {
+        surface.push_transform(&Transform::from_row(1.0, 0.0, 0.0, -1.0, 0.0, h));
+    }
     // Clip to the plot area.
     let mut drawn = Ok(());
     if let Some(clip) = rect_path(p.clip_pt.min, p.clip_pt.max) {

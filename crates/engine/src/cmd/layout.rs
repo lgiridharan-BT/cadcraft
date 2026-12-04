@@ -78,13 +78,13 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("pagesetup", "Page Setup Manager...", run_pagesetup)
             .menu(&["File", "Page Setup Manager..."])
             .params(
-                "{layout?: current, device?: plotter name (PLOTTERMANAGER) | \"None\", paper?: the device's paper | \"A4\"|\"A3\"|\"Letter\"|\"ANSI B\"|…, width?, height? (mm), landscape?, paperUnits?: \"mm\"|\"inches\" (one paper-space unit on the layout), margins?: [l,b,r,t] mm, lineweights?, plotArea?, scale?, scaleToFit?, center?, plotStyleTable?: \"monochrome.ctb\"|\"grayscale.ctb\"|\"default.ctb\"|\"None\"|…, displayPlotStyles?: bool, plotTransparency?: bool}",
+                "{layout?: current, device?: plotter name (PLOTTERMANAGER) | \"None\", paper?: the device's paper | \"A4\"|\"A3\"|\"Letter\"|\"ANSI B\"|…, width?, height? (mm), landscape?, paperUnits?: \"mm\"|\"inches\" (one paper-space unit on the layout), margins?: [l,b,r,t] mm, lineweights?, plotArea?, scale?, scaleToFit?, center?, plotStyleTable?: \"monochrome.ctb\"|\"grayscale.ctb\"|\"default.ctb\"|\"None\"|…, displayPlotStyles?: bool, plotTransparency?: bool, plotWithPlotStyles?: bool, plotPaperspaceLast?: bool, hidePaperspaceObjects?: bool, upsideDown?: bool, plotStamp?: bool}",
             ),
         CommandSpec::new("plot", "Print...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "plot")?, "plot"))
             .menu(&["File", "Print..."])
             .key("Cmd+P")
             .alias(&["print"])
-            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", device?: \"CADCraft PDF\"|\"CADCraft PNG\"|\"CADCraft SVG\" | a plotter from PLOTTERMANAGER | \"None\" (default: a layout's page setup device; Model, or \"None\": no device, PDF; a device sets the output format and the papers), paper?: the device's paper (default: a layout keeps its page setup's; Model takes the device's default), landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]]} (typed or from the menu: the Plot dialog)")
+            .params("{path? (else returns base64 `data`), layout?: current|\"Model\", device?: \"CADCraft PDF\"|\"CADCraft PNG\"|\"CADCraft SVG\" | a plotter from PLOTTERMANAGER | \"None\" (default: a layout's page setup device; Model, or \"None\": no device, PDF; a device sets the output format and the papers), paper?: the device's paper (default: a layout keeps its page setup's; Model takes the device's default), landscape?, fit?: bool, scale?: number | \"1:50\", center?: bool (Model, default true), offset?: [x,y] mm (Model, when center is false; each within ±100000), lineweights?: bool, plotTransparency?: bool (default: the page setup's; PLOTTRANSPARENCYOVERRIDE 0/2 overrides it), plotStamp?: bool, plotWithPlotStyles?: bool, upsideDown?: bool, copies?: 1-999 (system printers), plotArea?: extents|display|limits|window (Model) | layout, window?: [[x1,y1],[x2,y2]]} (typed or from the menu: the Plot dialog)")
             .noundo(),
         CommandSpec::new("exportpdf", "Export to PDF...", |s, p| run_plot(s, &super::plotters::plot_options(s, p, "exportpdf")?, "exportpdf"))
             .menu(&["File", "Export to PDF..."])
@@ -660,6 +660,11 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
         "plotStyleTable",
         "displayPlotStyles",
         "plotTransparency",
+        "plotWithPlotStyles",
+        "plotPaperspaceLast",
+        "hidePaperspaceObjects",
+        "upsideDown",
+        "plotStamp",
     ];
     let changes = keys.iter().any(|k| p.get(k).is_some());
     let name = match str_param(p, "layout") {
@@ -775,6 +780,18 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if let Some(v) = p.get("plotTransparency").and_then(Value::as_bool) {
         page.plot_transparency = v;
+    }
+    // BridgeTower GP: the Plot options of AutoCAD's Page Setup and Plot dialogs.
+    for (k, f) in [
+        ("plotWithPlotStyles", &mut page.plot_with_plot_styles as &mut bool),
+        ("plotPaperspaceLast", &mut page.plot_paperspace_last),
+        ("hidePaperspaceObjects", &mut page.hide_paperspace_objects),
+        ("upsideDown", &mut page.upside_down),
+        ("plotStamp", &mut page.plot_stamp),
+    ] {
+        if let Some(v) = p.get(k) {
+            *f = v.as_bool().ok_or_else(|| bad(cmd, format!("`{k}` must be true or false")))?;
+        }
     }
     if changes {
         if let Some(l) = s.doc_mut()?.layouts.iter_mut().find(|l| l.name == name) {
@@ -906,6 +923,17 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
             plotstyle::adopt(d, n);
         }
     }
+    // Plot stamp: the plot's own `plotStamp`, else the sheet's page setup.
+    let stamp = match p.get("plotStamp") {
+        Some(v) => v.as_bool().ok_or_else(|| bad(cmd, "`plotStamp` must be true or false"))?,
+        None => space.layout().and_then(|n| s.doc().ok()?.layout(n)).is_some_and(|l| l.page.plot_stamp),
+    };
+    if let Some(o) = opts.as_object_mut() {
+        o.remove("plotStampText");
+        if stamp {
+            o.insert("plotStampText".into(), json!(plot_stamp_text(s, p, &space)));
+        }
+    }
     // A system printer (Windows printers and plotters): the sheet goes to the printer.
     if let Some(printer) = opts.get("printer").and_then(Value::as_str).map(str::to_string) {
         return print_to_system(s, p, &opts, &space, sheets.as_deref(), &printer, cmd);
@@ -939,6 +967,27 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         }
         None => Ok(json!({ "data": base64_encode(&bytes), "bytes": bytes.len(), "layout": layout, "pages": pages, "format": format })),
     }
+}
+
+/// The plot stamp, as AutoCAD's default fields: drawing name, layout name, date and time (UTC),
+/// device, paper size and plot scale.
+fn plot_stamp_text(s: &Session, p: &Value, space: &Space) -> String {
+    let title = s.state().map(|st| st.title.clone()).unwrap_or_default();
+    let page = space.layout().and_then(|n| s.doc().ok()?.layout(n)).map(|l| l.page.clone());
+    let device = str_param(p, "device").or(str_param(p, "printer")).map(str::to_string).or_else(|| page.as_ref().map(|pg| pg.device.clone()));
+    let paper = str_param(p, "paper").map(str::to_string).or_else(|| page.as_ref().map(|pg| pg.paper.clone()));
+    let scale = match (p.get("fit").and_then(Value::as_bool), p.get("scale").and_then(Value::as_f64)) {
+        (Some(true), _) | (None, None) if matches!(space, Space::Model) => "Fit".to_string(),
+        (_, Some(k)) => format!("{k}"),
+        _ => page.as_ref().map_or("1:1".into(), |pg| if pg.scale_to_fit { "Fit".into() } else { format!("{}", pg.scale) }),
+    };
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let when = chrono::DateTime::from_timestamp(secs, 0).map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_default();
+    let mut parts = vec![if title.is_empty() { "Drawing".to_string() } else { title }, space.tab_name().to_string(), when];
+    parts.extend(device.filter(|d| !d.trim().is_empty() && !d.eq_ignore_ascii_case("none")));
+    parts.extend(paper.filter(|x| !x.is_empty()));
+    parts.push(format!("Scale {scale}"));
+    parts.join("  |  ").chars().take(400).collect()
 }
 
 /// PLOT to a system printer: each sheet (`layouts`, else `space`) is one print job of `copies`

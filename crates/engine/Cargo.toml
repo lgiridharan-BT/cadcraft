@@ -9,6 +9,8 @@ license.workspace = true
 workspace = true
 
 [dependencies]
+# BridgeTower GP: the plot stamp's date (already in Cargo.lock; no new crate).
+chrono = { workspace = true }
 cadcraft-geom = { workspace = true }
 cadcraft-color = { workspace = true }
 cadcraft-doc = { workspace = true }

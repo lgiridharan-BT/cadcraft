@@ -89,7 +89,8 @@ fn dash_hatch_transparency_keyword() {
 #[test]
 fn everything_black_except_green() {
     let mut s = Session::new();
-    s.execute("stylesmanager", &json!({ "action": "new", "name": "office.ctb", "from": "default.ctb" })).unwrap();
+    let r = s.execute("stylesmanager", &json!({ "action": "new", "name": "office.ctb", "from": "default.ctb" })).unwrap();
+    assert_eq!(r["inDrawing"], true, "the reply says where the new table is");
     let colors: Vec<u64> = (1..=255).filter(|c| *c != 3).collect();
     let r = s.execute("stylesmanager", &json!({ "action": "set", "name": "office.ctb", "colors": colors, "style": { "color": "#000000" } })).unwrap();
     assert_eq!(r["changed"], 254);

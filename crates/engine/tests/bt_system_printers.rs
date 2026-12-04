@@ -40,6 +40,9 @@ impl SystemPrinters for Fake {
     fn properties(&self, printer: &str) -> Result<bool, String> {
         Ok(printer == "Office HP")
     }
+    fn default_printer(&self) -> Option<String> {
+        Some("office hp".into())
+    }
     fn print(&self, job: &PrintJob) -> Result<Value, String> {
         let j = json!({ "printer": job.printer, "space": job.space.tab_name(), "copies": job.copies, "title": job.title, "options": job.options });
         JOBS.lock().unwrap().push(j.clone());
@@ -52,6 +55,7 @@ fn file_plot(_: &cadcraft_engine::doc::Drawing, _: &cadcraft_engine::doc::Space,
 }
 
 #[test]
+#[expect(clippy::cognitive_complexity, reason = "one scenario: the fake printer system is installed once per binary")]
 fn printers_are_devices_and_plot_prints() {
     set_io(IoHooks { read: |_, _| Err("no reader".into()), write: |_, _| Err("no writer".into()), plot: Some(file_plot) });
     plotters::set_system_printers(Box::new(Fake));
@@ -106,4 +110,24 @@ fn printers_are_devices_and_plot_prints() {
     }
     assert!(s.execute("plot", &json!({ "layout": "Model", "device": "Office HP", "paper": "A0" })).is_err(), "not a paper of that printer");
     assert_eq!(plotters::system_printers().unwrap().properties("Office HP"), Ok(true));
+
+    // Like AutoCAD, a new plot starts on the Windows default printer, then on the last device used.
+    assert_eq!(plotters::preferred_device().as_deref(), Some("Office HP"));
+    plotters::remember_device("DesignJet T650");
+    assert_eq!(plotters::preferred_device().as_deref(), Some("DesignJet T650"));
+    plotters::remember_device("Gone Printer");
+    assert_eq!(plotters::preferred_device().as_deref(), Some("Office HP"), "a device that's gone falls back to the default");
+    plotters::remember_device("None");
+    assert_eq!(plotters::preferred_device().as_deref(), Some("Office HP"));
+
+    // Windows printers are changed and removed in Windows, not with PLOTTERMANAGER.
+    let r = s.execute("plottermanager", &json!({ "action": "get", "name": "Office HP" })).unwrap();
+    assert_eq!(r["name"], "Office HP");
+    let list = s.execute("plottermanager", &json!({ "action": "list" })).unwrap();
+    let office = list["devices"].as_array().unwrap().iter().find(|d| d["name"] == "Office HP").unwrap().clone();
+    assert_eq!((office["system"].clone(), office["builtin"].clone()), (json!(true), json!(false)));
+    for action in ["set", "delete"] {
+        let e = s.execute("plottermanager", &json!({ "action": action, "name": "Office HP", "resolution": 300 })).unwrap_err();
+        assert!(e.to_string().contains("Windows printer"), "{action}: {e}");
+    }
 }

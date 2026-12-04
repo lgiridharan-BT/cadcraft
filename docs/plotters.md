@@ -153,3 +153,24 @@ with `unsafe` Win32 calls, each with a SAFETY note).
 
 Other systems list no system printers yet (CUPS on macOS and Linux is upstream PR #755). Binary
 `.pc3` files are not read.
+
+## Plot options (BridgeTower GP)
+
+The Plot dialog and Page Setup have AutoCAD's Plot options. PAGESETUP and PLOT take the same
+names:
+
+- **Plot with plot styles** (`plotWithPlotStyles`, DXF plot layout flag 32): off plots every
+  object with its own colour, lineweight and linetype, whatever the plot style table.
+- **Plot paperspace last** (`plotPaperspaceLast`, flag 512, layouts): on plots the viewports
+  first and the sheet's own objects over them; off plots the sheet's objects first.
+- **Hide paperspace objects** (`hidePaperspaceObjects`, flag 8, layouts): kept and saved for
+  AutoCAD. CADCraft plots 2D, where it changes nothing.
+- **Plot stamp on** (`plotStamp`): prints the drawing name, layout, date and time (UTC), device,
+  paper and scale along the printable area's lower-left edge. AutoCAD keeps this outside the
+  drawing, so it is kept for the session and in JSON, not in DXF/DWG.
+- **Plot upside-down** (`upsideDown`, plot rotation 2/3): turns the sheet half a turn.
+- **Save changes to layout** (Plot dialog, layouts): OK also stores the settings in the layout's
+  page setup, as Apply to Layout does.
+
+The Plot dialog starts on the device the last plot used, else the Windows default printer, as
+AutoCAD does. "None" (a PDF file) stays in the list.

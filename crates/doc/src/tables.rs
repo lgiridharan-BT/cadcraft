@@ -805,6 +805,21 @@ pub struct PageSetup {
     /// Plot objects with their transparency ("Plot transparency"; PLOTTRANSPARENCYOVERRIDE can
     /// override it). The DXF plot layout flags have no bit for it, so it is not saved in DXF.
     pub plot_transparency: bool,
+    /// "Plot with plot styles" (DXF plot layout flag 32): off plots every object with its own
+    /// properties whatever the plot style table (BridgeTower GP).
+    pub plot_with_plot_styles: bool,
+    /// "Plot paperspace last" (flag 512): the viewports' model space is plotted first and the
+    /// sheet's own objects over it; off plots the sheet's objects first (BridgeTower GP).
+    pub plot_paperspace_last: bool,
+    /// "Hide paperspace objects" (flag 8): hidden-line removal for 3D objects in paper space.
+    /// Kept and saved; CADCraft plots 2D, where it changes nothing (BridgeTower GP).
+    pub hide_paperspace_objects: bool,
+    /// "Plot upside-down" (plot rotation 180°, DXF group 73 = 2 or 3) (BridgeTower GP).
+    pub upside_down: bool,
+    /// "Plot stamp on": drawing, layout, date and time, device, paper and scale printed along the
+    /// sheet's lower-left edge. Not in the DXF plot settings, so kept for the session and in JSON
+    /// (BridgeTower GP).
+    pub plot_stamp: bool,
     /// Explicit paper-space unit for the layout: `Some(true)` for millimetres (plot paper units 1
     /// in DXF), `Some(false)` for inches, or `None` to follow the drawing's `MEASUREMENT` (#1058,
     /// #3249).
@@ -853,6 +868,11 @@ impl Default for PageSetup {
             lineweights: true,
             show_plot_styles: false,
             plot_transparency: false,
+            plot_with_plot_styles: true,
+            plot_paperspace_last: true,
+            hide_paperspace_objects: false,
+            upside_down: false,
+            plot_stamp: false,
             paper_mm: None,
             file_paper: None,
             image_origin: None,

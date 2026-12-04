@@ -452,9 +452,9 @@ fn run_stylesmanager(s: &mut Session, p: &Value) -> Result<Value> {
                 t.description = desc.chars().take(255).collect();
             }
             let t = t.sanitized();
-            let out = table_summary(d, &t);
+            let summary_of = t.clone();
             store(s.doc_mut()?, t);
-            Ok(out)
+            Ok(table_summary(s.doc()?, &summary_of))
         }
         "set" => {
             let name = table_name(cmd, p)?;

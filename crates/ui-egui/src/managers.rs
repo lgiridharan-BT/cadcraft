@@ -867,6 +867,49 @@ fn page_rows(
         }
     });
     ui.end_row();
+    // BridgeTower GP: AutoCAD's Plot options.
+    let layout = !rows.areas.iter().any(|a| MODEL_AREAS.contains(a));
+    let mut option = |ui: &mut egui::Ui, key: &'static str, label: &str, tip: &str, value: bool| {
+        let mut v = value;
+        if ui.checkbox(&mut v, label).on_hover_text(tip).changed() {
+            change = Some((key, json!(v)));
+        }
+    };
+    ui.label(crate::tl!("Plot options"));
+    ui.vertical(|ui| {
+        option(
+            ui,
+            "plotWithPlotStyles",
+            crate::tl!("Plot with plot styles"),
+            crate::tl!("Off: every object plots with its own colour, lineweight and linetype"),
+            page.plot_with_plot_styles,
+        );
+        if layout {
+            option(
+                ui,
+                "plotPaperspaceLast",
+                crate::tl!("Plot paperspace last"),
+                crate::tl!("The viewports first, the sheet's own objects over them"),
+                page.plot_paperspace_last,
+            );
+            option(
+                ui,
+                "hidePaperspaceObjects",
+                crate::tl!("Hide paperspace objects"),
+                crate::tl!("Hidden lines of 3D objects on the sheet (kept for AutoCAD; 2D plots don't change)"),
+                page.hide_paperspace_objects,
+            );
+        }
+        option(
+            ui,
+            "plotStamp",
+            crate::tl!("Plot stamp on"),
+            crate::tl!("Drawing, layout, date and time, device, paper and scale along the lower-left edge"),
+            page.plot_stamp,
+        );
+        option(ui, "upsideDown", crate::tl!("Plot upside-down"), crate::tl!("Turn the sheet half a turn"), page.upside_down);
+    });
+    ui.end_row();
     change
 }
 
@@ -900,6 +943,11 @@ fn apply_page_change(page: &mut cadcraft_doc::PageSetup, key: &str, v: &Value) {
                 "center" => page.center = b,
                 "lineweights" => page.lineweights = b,
                 "plotTransparency" => page.plot_transparency = b,
+                "plotWithPlotStyles" => page.plot_with_plot_styles = b,
+                "plotPaperspaceLast" => page.plot_paperspace_last = b,
+                "hidePaperspaceObjects" => page.hide_paperspace_objects = b,
+                "upsideDown" => page.upside_down = b,
+                "plotStamp" => page.plot_stamp = b,
                 _ => {}
             }
         }
@@ -955,11 +1003,44 @@ struct PlotState {
     copies: u32,
     /// Plot to file: a system printer's sheet goes to a file instead of the printer.
     to_file: bool,
+    /// "Save changes to layout": OK also stores the settings in the layout's page setup.
+    save_layout: bool,
+}
+
+/// The Plot dialog's settings as PAGESETUP takes them (Apply to Layout, Save changes to layout).
+fn layout_settings(st: &PlotState) -> Value {
+    let page = &st.page;
+    json!({
+        "layout": st.target,
+        "paper": page.paper,
+        "landscape": page.landscape,
+        "scaleToFit": page.scale_to_fit,
+        "lineweights": page.lineweights,
+        "plotTransparency": page.plot_transparency,
+        "plotWithPlotStyles": page.plot_with_plot_styles,
+        "plotPaperspaceLast": page.plot_paperspace_last,
+        "hidePaperspaceObjects": page.hide_paperspace_objects,
+        "upsideDown": page.upside_down,
+        "plotStamp": page.plot_stamp,
+    })
 }
 
 /// The page setup a plot of `target` starts from: the layout's, or model-space defaults (fitted
 /// extents on A4 in metric drawings, ANSI A otherwise).
 fn plot_page(d: &cadcraft_doc::Drawing, target: &str) -> cadcraft_doc::PageSetup {
+    let mut page = plot_page_saved(d, target);
+    // BridgeTower GP: like AutoCAD, a plot without a device starts on the device the last plot
+    // used, else the Windows default printer ("None", a PDF file, stays in the list).
+    if device_label(&page) == "None"
+        && let Some(dev) = cadcraft_engine::cmd::plotters::preferred_device()
+    {
+        apply_page_change(&mut page, "device", &json!(dev));
+    }
+    page
+}
+
+/// The page setup a plot of `target` starts from, before a device is offered.
+fn plot_page_saved(d: &cadcraft_doc::Drawing, target: &str) -> cadcraft_doc::PageSetup {
     if let Some(l) = d.layouts.iter().find(|l| l.name == target) {
         let mut page = l.page.clone();
         page.plot_area = "layout".into();
@@ -1020,6 +1101,10 @@ fn plot_params(st: &PlotState, preview_dpi: Option<f64>) -> Value {
         if style_label(page) != "None" {
             o.insert("plotStyleTable".into(), json!(page.plot_style_table));
         }
+        o.insert("plotWithPlotStyles".into(), json!(page.plot_with_plot_styles));
+        o.insert("plotPaperspaceLast".into(), json!(page.plot_paperspace_last));
+        o.insert("upsideDown".into(), json!(page.upside_down));
+        o.insert("plotStamp".into(), json!(page.plot_stamp));
         if st.target == "Model" {
             o.insert("plotArea".into(), json!(page.plot_area));
             if output != "svg" {
@@ -1068,6 +1153,7 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
             offset_mm: [0.0, 0.0],
             copies: 1,
             to_file: false,
+            save_layout: false,
         }
     });
     let model = st.target == "Model";
@@ -1141,18 +1227,11 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
         ui.separator();
         ui.horizontal(|ui| {
             if !model && ui.button("Apply to Layout").on_hover_text("Save these settings in the layout's page setup").clicked() {
-                let page = &st.page;
-                action = Some((
-                    "pagesetup",
-                    json!({
-                        "layout": st.target,
-                        "paper": page.paper,
-                        "landscape": page.landscape,
-                        "scaleToFit": page.scale_to_fit,
-                        "lineweights": page.lineweights,
-                        "plotTransparency": page.plot_transparency,
-                    }),
-                ));
+                action = Some(("pagesetup", layout_settings(&st)));
+            }
+            if !model {
+                ui.checkbox(&mut st.save_layout, crate::tl!("Save changes to layout"))
+                    .on_hover_text(crate::tl!("OK also keeps these settings in the layout's page setup"));
             }
             preview = ui.button("Preview").on_hover_text("The sheet as these settings plot it").clicked();
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1185,6 +1264,10 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
         return action;
     }
     if ok {
+        if st.save_layout && !model {
+            // Errors are echoed by `run`; the plot goes ahead with the dialog's settings anyway.
+            let _ = app.run("pagesetup", layout_settings(&st));
+        }
         let params = plot_params(&st, None);
         let target = st.target.clone();
         let printing = cadcraft_engine::cmd::plotters::is_system_printer(&st.page.device) && !st.to_file;
@@ -1215,8 +1298,12 @@ fn run_plot(app: &mut CadApp, params: Value, target: &str) {
     if app.ui.dialog.as_deref() == Some("plot") {
         app.ui.dialog = None;
     }
+    let device = params.get("device").and_then(Value::as_str).map(str::to_string);
     match app.run("plot", params) {
         Ok(r) => {
+            if let Some(dev) = &device {
+                cadcraft_engine::cmd::plotters::remember_device(dev);
+            }
             let printer = r.get("printer").and_then(Value::as_str);
             let msg = match r.get("path").and_then(Value::as_str) {
                 _ if r.get("printed").and_then(Value::as_bool) == Some(true) => {
@@ -1339,6 +1426,7 @@ mod plot_dialog_tests {
             offset_mm: [0.0, 0.0],
             copies: 1,
             to_file: false,
+            save_layout: false,
         }
     }
 

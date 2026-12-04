@@ -404,6 +404,7 @@ pub(super) fn page_setup(t: &T, tags: &[Tag]) -> PageSetup {
     // Plot rotation 1 or 3 turns the media a quarter turn; media defined wider than tall is
     // already landscape.
     let rotated = matches!(t.i(73), Some(1 | 3));
+    p.upside_down = matches!(t.i(73), Some(2 | 3));
     if w > 0.0 && h > 0.0 {
         p.landscape = rotated != (w > h);
         // Kept to be written back, so only a rotation the DXF Reference defines (0-3): any other
@@ -426,6 +427,9 @@ pub(super) fn page_setup(t: &T, tags: &[Tag]) -> PageSetup {
         p.show_plot_styles = flags & 2 != 0;
         p.center = flags & 4 != 0;
         p.lineweights = flags & 128 != 0;
+        p.hide_paperspace_objects = flags & 8 != 0;
+        p.plot_with_plot_styles = flags & 32 != 0;
+        p.plot_paperspace_last = flags & 512 != 0;
         p.scale_to_fit = flags & 16 != 0 && t.i(75) == Some(0);
     }
     // Custom scale: 142 paper units per 143 drawing units; 147 is the scale factor.

@@ -423,17 +423,28 @@ struct LayoutWriteData<'a> {
 /// group 70) follows the layout: set for the Model layout, cleared for a paper-space layout even
 /// when the file had it, since it would mark that layout as model space.
 fn plot_layout_flags(page: &PageSetup, standard: bool, model: bool) -> i64 {
-    const MODELED: i64 = 2 | 4 | 128;
+    const MODELED: i64 = 2 | 4 | 8 | 32 | 128 | 512;
     const STANDARD_SCALE: i64 = 16;
     const MODEL_TYPE: i64 = 1024;
     let kept = match page.file_plot_flags {
         Some(f) if page.scale_to_fit => (f & !MODELED) | STANDARD_SCALE,
         Some(f) if !standard => f & !MODELED & !STANDARD_SCALE,
         Some(f) => f & !MODELED,
-        None => 512 | 32 | if standard { STANDARD_SCALE } else { 0 },
+        None => {
+            if standard {
+                STANDARD_SCALE
+            } else {
+                0
+            }
+        }
     };
     let kept = if model { kept | MODEL_TYPE } else { kept & !MODEL_TYPE };
-    kept | if page.lineweights { 128 } else { 0 } | if page.center { 4 } else { 0 } | if page.show_plot_styles { 2 } else { 0 }
+    kept | if page.lineweights { 128 } else { 0 }
+        | if page.center { 4 } else { 0 }
+        | if page.show_plot_styles { 2 } else { 0 }
+        | if page.hide_paperspace_objects { 8 } else { 0 }
+        | if page.plot_with_plot_styles { 32 } else { 0 }
+        | if page.plot_paperspace_last { 512 } else { 0 }
 }
 
 fn layout_obj(w: &mut W, context: LayoutWriteContext<'_>, data: LayoutWriteData<'_>) {
@@ -470,6 +481,8 @@ fn layout_obj(w: &mut W, context: LayoutWriteContext<'_>, data: LayoutWriteData<
     w.s(4, page.paper.replace(' ', "_"));
     w.s(6, "");
     let (paper_w, paper_h, rotation) = plot_paper(page);
+    // Upside-down is half a turn more (2 or 3), a quarter turn stays as it was.
+    let rotation = rotation % 2 + if page.upside_down { 2 } else { 0 };
     for (c, v) in [
         (40, page.margins_mm[0]),
         (41, page.margins_mm[1]),

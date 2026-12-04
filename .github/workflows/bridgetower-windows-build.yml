@@ -25,7 +25,7 @@ jobs:
       # Shown in Help > About, so anyone can tell which build a laptop has.
       BT_BUILD: "#${{ github.run_number }} (${{ github.sha }})"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (Node 24)
 
       - name: Rust toolchain
         run: |
@@ -36,7 +36,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Engine tests (Z / ID and the main suite)
-        run: cargo test --release -p cadcraft-engine --test it --test bt_pdf_and_prompts
+        run: cargo test --release -p cadcraft-engine --test it --test bt_pdf_and_prompts --test bt_system_printers --test bt_plot_style_folder
 
       - name: PDF reader tests
         run: cargo test --release -p cadcraft-io --lib pdf_read
@@ -54,7 +54,7 @@ jobs:
           Compress-Archive -Path dist\* -DestinationPath cadcraft-windows-x64.zip -Force
           Get-FileHash dist\cadcraft.exe -Algorithm SHA256 | Format-List
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (Node 24)
         with:
           name: cadcraft-windows-x64
           path: cadcraft-windows-x64.zip
