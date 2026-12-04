@@ -481,3 +481,113 @@ fn transparency_in_the_dialog() {
     assert_eq!(transparency_setting("12%", false), "12");
     assert_eq!(transparency_param("40"), json!(40));
 }
+
+fn hatches(app: &CadApp) -> usize {
+    app.session.doc().unwrap().model.iter().filter(|e| matches!(e.kind, cadcraft_doc::EntityKind::Hatch(_))).count()
+}
+
+/// BridgeTower GP: Inherit Properties takes a picked hatch's fill into the dialog and keeps the
+/// dialog's own boundaries; picking nothing changes nothing.
+#[test]
+fn inherit_properties_takes_the_picked_hatchs_fill() {
+    let (mut app, _) = app_with_rect();
+    app.session.execute("rectang", &json!({ "p1": [20, 0], "p2": [30, 10] })).unwrap();
+    let hx = app
+        .session
+        .execute("hatch", &json!({ "points": [[25, 5]], "pattern": "AR-B816", "scale": 0.05, "angle": 30, "associative": false }))
+        .unwrap()["handle"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    open_create(&mut app, false);
+    if let Some(st) = app.hatch_dlg.as_mut() {
+        st.points.push([5.0, 5.0]);
+    }
+    let mut st = app.hatch_dlg.clone().unwrap();
+    st.inherit = true;
+    app.hatch_dlg = Some(st);
+    start_pick(&mut app, PickMode::Hatch);
+    app.session.input(cadcraft_engine::Input::Pick(vec![Handle::parse_hex(&hx).unwrap()])).unwrap();
+    resume(&mut app);
+    assert_eq!(app.ui.dialog.as_deref(), Some("hatch"));
+    let st = app.hatch_dlg.clone().unwrap();
+    assert!(st.edit.is_empty(), "still creating, not editing the picked hatch");
+    assert!(!st.inherit);
+    assert_eq!(st.points, vec![[5.0, 5.0]], "the dialog's own boundary stays");
+    assert_eq!((st.fill.pattern.as_str(), st.fill.scale, st.fill.associative), ("AR-B816", 0.05, false));
+    assert!((st.fill.angle - 30.0).abs() < 1e-9);
+    // OK hatches the dialog's boundary with the inherited pattern.
+    assert!(ok(&mut app));
+    let d = app.session.doc().unwrap();
+    assert_eq!(d.model.iter().filter(|e| matches!(&e.kind, cadcraft_doc::EntityKind::Hatch(h) if h.pattern == "AR-B816")).count(), 2);
+
+    // Nothing picked: the dialog comes back unchanged.
+    open_create(&mut app, false);
+    let before = app.hatch_dlg.clone().map(|mut s| {
+        s.inherit = true;
+        s
+    });
+    app.hatch_dlg = before.clone();
+    start_pick(&mut app, PickMode::Hatch);
+    app.session.input(cadcraft_engine::Input::Enter).unwrap();
+    resume(&mut app);
+    let after = app.hatch_dlg.clone().unwrap();
+    assert_eq!(after.fill, before.unwrap().fill);
+    assert!(!after.inherit);
+}
+
+/// BridgeTower GP: Preview makes the hatch with the dialog hidden; Back to Dialog undoes it and
+/// brings the dialog back as it was; Accept keeps it and closes the dialog.
+#[test]
+fn preview_shows_then_undoes_or_keeps_the_hatch() {
+    let (mut app, _) = app_with_rect();
+    open_create(&mut app, false);
+    if let Some(st) = app.hatch_dlg.as_mut() {
+        st.points.push([5.0, 5.0]);
+        st.fill.pattern = "TRIANG".into();
+    }
+    let opened = app.hatch_dlg.clone();
+    preview(&mut app);
+    assert_eq!(hatches(&app), 1, "the preview hatch is in the drawing");
+    assert!(app.hatch_dlg.as_ref().is_some_and(|s| s.preview.is_some()));
+    // The dialog shows only the preview window while previewing.
+    let ctx = frames(&mut app);
+    assert!(ctx.memory(|m| m.area_rect(egui::Id::unique("hatch_preview"))).is_some());
+    assert_eq!(app.ui.dialog.as_deref(), Some("hatch"));
+    end_preview(&mut app, false);
+    assert_eq!(hatches(&app), 0, "Back to Dialog undoes it");
+    assert_eq!(app.hatch_dlg, opened, "the dialog comes back as it was");
+    assert_eq!(app.ui.dialog.as_deref(), Some("hatch"));
+    // Accept keeps it.
+    preview(&mut app);
+    end_preview(&mut app, true);
+    assert_eq!(hatches(&app), 1);
+    assert_eq!((app.hatch_dlg.clone(), app.ui.dialog.clone()), (None, None));
+}
+
+/// BridgeTower GP: once the drawing changed after a Preview, Back to Dialog does not undo that
+/// change; the preview hatch stays and the dialog closes.
+#[test]
+fn preview_never_undoes_a_later_change() {
+    let (mut app, _) = app_with_rect();
+    open_create(&mut app, false);
+    if let Some(st) = app.hatch_dlg.as_mut() {
+        st.points.push([5.0, 5.0]);
+    }
+    preview(&mut app);
+    app.session.execute("line", &json!({ "points": [[0, 20], [10, 20]] })).unwrap();
+    let n = app.session.doc().unwrap().model.len();
+    end_preview(&mut app, false);
+    assert_eq!(app.session.doc().unwrap().model.len(), n, "nothing undone");
+    assert_eq!(hatches(&app), 1);
+    assert_eq!(app.hatch_dlg, None);
+    // A preview that fails keeps the dialog with the error and changes nothing.
+    open_create(&mut app, false);
+    if let Some(st) = app.hatch_dlg.as_mut() {
+        st.points.push([500.0, 500.0]);
+    }
+    preview(&mut app);
+    let st = app.hatch_dlg.clone().unwrap();
+    assert!(st.preview.is_none() && st.error.is_some());
+    assert_eq!(hatches(&app), 1);
+}

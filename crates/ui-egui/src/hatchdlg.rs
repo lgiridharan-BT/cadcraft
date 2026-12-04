@@ -1,6 +1,9 @@
+// Modified by BridgeTower GP, December 2026 (transparency, Inherit Properties, Preview). See BRIDGETOWER-CHANGES.md.
 //! The Hatch and Gradient dialog (HATCH, GRADIENT) and, on existing hatches, the Hatch Edit
 //! dialog (HATCHEDIT, double-click): one window in two modes. It never edits the drawing itself:
-//! picks go through HATCHPICK, and OK runs one HATCH, GRADIENT or HATCHEDIT call.
+//! picks go through HATCHPICK, and OK runs one HATCH, GRADIENT or HATCHEDIT call. Inherit
+//! Properties takes a picked hatch's pattern, scale, angle and options into the dialog; Preview
+//! runs the call, shows the result and, on Back to Dialog, undoes it.
 
 use cadcraft_color::Color;
 use cadcraft_doc::{Drawing, EntityKind, Handle, Space};
@@ -70,6 +73,18 @@ pub struct HatchDlgState {
     /// The space its picks were made in (`DocState::edit_space`, where HATCH adds the hatch): a
     /// switch to another layout drops the dialog.
     pub space: Space,
+    /// BridgeTower GP: the running Hatch pick is Inherit Properties, not the hatches to edit.
+    pub inherit: bool,
+    /// BridgeTower GP: a Preview is showing (the call ran; Back to Dialog undoes it).
+    pub preview: Option<PreviewMark>,
+}
+
+/// What a Preview changed: the drawing before and after it, by identity, so Back to Dialog undoes
+/// it only while it is still the last change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreviewMark {
+    before: usize,
+    after: usize,
 }
 
 /// Create mode, from the drawing's HATCH settings (HPNAME, HPSCALE, HPANG, HPASSOC, HPSEPARATE,
@@ -111,6 +126,8 @@ pub fn create_state(d: &Drawing, uid: u64, gradient: bool) -> HatchDlgState {
         error: None,
         uid,
         space: Space::Model,
+        inherit: false,
+        preview: None,
     }
 }
 
@@ -380,7 +397,13 @@ pub fn resume(app: &mut CadApp) {
         return;
     }
     st.picking = None;
-    if mode == PickMode::Hatch {
+    if mode == PickMode::Hatch && st.inherit {
+        st.inherit = false;
+        let from = picks.and_then(|p| app.session.doc().ok().and_then(|d| edit_state(d, st.uid, p.handles)));
+        if let Some(from) = from {
+            inherit(&mut st.fill, &from.fill);
+        }
+    } else if mode == PickMode::Hatch {
         let next = picks.and_then(|p| app.session.doc().ok().and_then(|d| edit_state(d, st.uid, p.handles)));
         let Some(mut next) = next else { return };
         next.space = st.space.clone();
@@ -390,6 +413,81 @@ pub fn resume(app: &mut CadApp) {
     }
     app.hatch_dlg = Some(st);
     app.ui.dialog = Some("hatch".into());
+}
+
+/// Inherit Properties: the picked hatch's pattern or gradient, scale, angle, associativity,
+/// island detection and transparency. The boundaries and the origin stay the dialog's.
+pub fn inherit(to: &mut Fill, from: &Fill) {
+    to.gradient = from.gradient;
+    if !from.gradient {
+        to.pattern = from.pattern.clone();
+    }
+    to.scale = from.scale;
+    to.angle = from.angle;
+    to.shape = from.shape.clone();
+    to.inverted = from.inverted;
+    to.color1 = from.color1;
+    to.color2 = from.color2;
+    to.centered = from.centered;
+    to.associative = from.associative;
+    to.style = from.style;
+    to.transparency = from.transparency.clone();
+}
+
+fn doc_id(app: &CadApp) -> Option<usize> {
+    app.session.state().ok().map(|s| std::sync::Arc::as_ptr(&s.doc) as usize)
+}
+
+/// The drawing the last undo step goes back to, by identity.
+fn undo_top(app: &CadApp) -> Option<usize> {
+    app.session.state().ok()?.undo.last().map(|u| std::sync::Arc::as_ptr(&u.doc) as usize)
+}
+
+/// Preview: run the dialog's call and show the result with the dialog hidden. A failed call keeps
+/// the dialog with the error; a call that can't be undone (UNDO off) is kept, as OK would.
+pub fn preview(app: &mut CadApp) {
+    let Some(Some((cmd, p))) = app.hatch_dlg.as_ref().map(ok_call) else { return };
+    let before = doc_id(app);
+    match app.run(cmd, p) {
+        Ok(_) => {
+            let (after, top) = (doc_id(app), undo_top(app));
+            let Some(st) = app.hatch_dlg.as_mut() else { return };
+            match (before, after) {
+                (Some(before), Some(after)) if top == Some(before) && before != after => {
+                    st.preview = Some(PreviewMark { before, after });
+                    st.error = None;
+                }
+                _ => {
+                    app.hatch_dlg = None;
+                    app.ui.dialog = None;
+                    app.session.echo("Preview: the hatch was kept, as it can't be undone (UNDO is off).");
+                }
+            }
+        }
+        Err(e) => {
+            if let Some(st) = app.hatch_dlg.as_mut() {
+                st.error = Some(e);
+            }
+        }
+    }
+}
+
+/// End a Preview: `accept` keeps the result and closes the dialog; otherwise it is undone and the
+/// dialog comes back as it was. A drawing changed since the Preview keeps the result.
+pub fn end_preview(app: &mut CadApp, accept: bool) {
+    let Some(mark) = app.hatch_dlg.as_mut().and_then(|s| s.preview.take()) else { return };
+    if accept {
+        app.hatch_dlg = None;
+        app.ui.dialog = None;
+        return;
+    }
+    if doc_id(app) == Some(mark.after) && undo_top(app) == Some(mark.before) {
+        let _ = app.run("u", json!({}));
+    } else {
+        app.hatch_dlg = None;
+        app.ui.dialog = None;
+        app.session.echo("Preview: the drawing changed since the preview, so the hatch was kept.");
+    }
 }
 
 /// OK: run the dialog's command. True when the dialog closes; a failed command keeps it open
@@ -419,6 +517,8 @@ enum Action {
     Ok,
     Cancel,
     Pick(PickMode),
+    Inherit,
+    Preview,
 }
 
 fn shape_label(name: &str) -> &'static str {
@@ -458,6 +558,11 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
         *open = false;
         return;
     };
+    if st.preview.is_some() {
+        app.hatch_dlg = Some(st);
+        preview_window(app, ctx);
+        return;
+    }
     let title = if st.edit.is_empty() { crate::tl!("Hatch and Gradient") } else { crate::tl!("Hatch Edit") };
     let mut action = Action::None;
     egui::Window::new(title).id(egui::Id::unique("hatch_dialog")).open(open).collapsible(false).resizable(false).show(ctx, |ui| {
@@ -480,6 +585,13 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
         ui.separator();
         ui.horizontal(|ui| {
             let ready = !st.edit.is_empty() || !(st.points.is_empty() && st.handles.is_empty());
+            if ui
+                .add_enabled(ready, egui::Button::new(crate::tl!("Preview")))
+                .on_hover_text(crate::tl!("Show the hatch, then accept it or go back to the dialog"))
+                .clicked()
+            {
+                action = Action::Preview;
+            }
             if ui.add_enabled(ready, egui::Button::new(crate::tl!("OK"))).clicked() {
                 action = Action::Ok;
             }
@@ -500,6 +612,13 @@ pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
             *open = false;
         }
         Action::Pick(mode) => start_pick(app, mode),
+        Action::Inherit => {
+            if let Some(st) = app.hatch_dlg.as_mut() {
+                st.inherit = true;
+            }
+            start_pick(app, PickMode::Hatch);
+        }
+        Action::Preview => preview(app),
         Action::None => {
             if !*open {
                 app.hatch_dlg = None;
@@ -545,8 +664,22 @@ fn fill_ui(ui: &mut egui::Ui, f: &mut Fill, action: &mut Action) {
             ui.end_row();
         });
     } else {
+        // BridgeTower GP: a search box over the swatches (there are over 60 patterns).
+        let filter_id = egui::Id::unique("hatch_dialog_pattern_filter");
+        let mut filter: String = ui.data(|d| d.get_temp(filter_id)).unwrap_or_default();
+        ui.horizontal(|ui| {
+            let caption = ui.label(crate::tl!("Search"));
+            if ui
+                .add(egui::TextEdit::singleline(&mut filter).desired_width(160.0).hint_text(crate::tl!("name or material")))
+                .labelled_by(caption.id)
+                .changed()
+            {
+                ui.data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+            }
+            ui.label(egui::RichText::new(&f.pattern).strong());
+        });
         egui::ScrollArea::vertical().id_salt("hatch_swatches").max_height(220.0).show(ui, |ui| {
-            if let Some(name) = crate::palettes::patterns::grid(ui, &f.pattern, "") {
+            if let Some(name) = crate::palettes::patterns::grid(ui, &f.pattern, &filter) {
                 f.pattern = name;
             }
         });
@@ -582,6 +715,34 @@ fn fill_ui(ui: &mut egui::Ui, f: &mut Fill, action: &mut Action) {
             });
         });
     });
+}
+
+/// The small window a Preview shows instead of the dialog: Accept keeps the hatch, Back to
+/// Dialog (or Esc) undoes it and brings the dialog back.
+fn preview_window(app: &mut CadApp, ctx: &egui::Context) {
+    let mut choice = None;
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        choice = Some(false);
+    }
+    egui::Window::new(crate::tl!("Hatch Preview"))
+        .id(egui::Id::unique("hatch_preview"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_TOP, vec2(0.0, 60.0))
+        .show(ctx, |ui| {
+            ui.label(crate::tl!("This is how the hatch will look."));
+            ui.horizontal(|ui| {
+                if ui.button(crate::tl!("Accept")).clicked() {
+                    choice = Some(true);
+                }
+                if ui.button(crate::tl!("Back to Dialog")).clicked() {
+                    choice = Some(false);
+                }
+            });
+        });
+    if let Some(accept) = choice {
+        end_preview(app, accept);
+    }
 }
 
 fn options_ui(ui: &mut egui::Ui, st: &mut HatchDlgState, action: &mut Action) {
@@ -620,6 +781,9 @@ fn options_ui(ui: &mut egui::Ui, st: &mut HatchDlgState, action: &mut Action) {
         ui.separator();
     }
     ui.strong(crate::tl!("Options"));
+    if ui.button(crate::tl!("Inherit Properties")).on_hover_text(crate::tl!("Pick a hatch to take its pattern, scale, angle and options")).clicked() {
+        *action = Action::Inherit;
+    }
     ui.checkbox(&mut st.fill.associative, crate::tl!("Associative"));
     if st.edit.is_empty() {
         ui.checkbox(&mut st.separate, crate::tl!("Create separate hatches"));

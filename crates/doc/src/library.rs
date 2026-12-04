@@ -1,3 +1,4 @@
+// Modified by BridgeTower GP, December 2026 (more hatch patterns, `library/bt_patterns.rs`). See BRIDGETOWER-CHANGES.md.
 //! CADCraft's own standard libraries: linetypes and hatch patterns.
 //!
 //! These definitions were written for CADCraft (CC0 / public domain as part of this codebase).
@@ -6,6 +7,7 @@
 
 use crate::{DashElement, Drawing, Linetype};
 
+mod bt_patterns;
 pub mod files;
 
 /// The standard linetype library, defined in inches. Load it into a drawing with
@@ -98,6 +100,13 @@ fn pl(angle: f64, origin: (f64, f64), delta: (f64, f64), dashes: &[f64]) -> Patt
 
 /// The standard hatch pattern library.
 pub fn standard_patterns() -> Vec<HatchPattern> {
+    let mut v = base_patterns();
+    // BridgeTower GP: more patterns under the names CAD users know.
+    v.extend(bt_patterns::patterns());
+    v
+}
+
+fn base_patterns() -> Vec<HatchPattern> {
     vec![
         HatchPattern { name: "SOLID", description: "Solid fill", lines: vec![] },
         HatchPattern { name: "ANSI31", description: "Iron, brick, stone masonry", lines: vec![pl(45.0, (0.0, 0.0), (0.0, 0.125), &[])] },

@@ -1,3 +1,4 @@
+// Modified by BridgeTower GP, December 2026 (registers cadcraft-winprint). See BRIDGETOWER-CHANGES.md.
 //! Dependency layering rules (plan/architecture.md §3).
 //!
 //! The rule engine works on a small, metadata-independent model so it can be
@@ -44,6 +45,9 @@ pub const TABLE: &[(&str, Class)] = &[
     ("engine", Class::Layer(4)),
     ("ui-egui", Class::Layer(5)),
     ("mcp", Class::Layer(5)),
+    // BridgeTower GP: Windows printing for the desktop app (uses the engine's and io's plot
+    // interfaces; only the app depends on it).
+    ("winprint", Class::Layer(5)),
     ("testkit", Class::Testkit),
     // apps and tooling
     ("cadcraft", Class::Exempt),
