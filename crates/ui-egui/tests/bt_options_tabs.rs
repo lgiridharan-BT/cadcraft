@@ -272,3 +272,19 @@ fn autosnap_marker_tooltip_magnet_and_aperture_box() {
     c.app.run("options", json!({ "APBOX": 0, "AUTOSNAP": 63 })).unwrap();
     let _: Value = c.app.run("options", json!({})).unwrap();
 }
+
+/// A profile saved before AUTOSNAP's display bits could be chosen (version 1, AUTOSNAP 61, found
+/// on the laptop after upgrading) keeps its tracking bits and gets AutoCAD's display defaults;
+/// a version 2 profile keeps the user's choice.
+#[test]
+fn old_profiles_get_autosnap_tooltips_back() {
+    let mut a = CadApp::new(Session::new(), Services::default());
+    a.load_profile(r#"{"version": 1, "sysvars": {"AUTOSNAP": 45}}"#);
+    let st = &a.session.settings;
+    assert_eq!((st.autosnap_display, st.polarmode, st.otrack), (cadcraft_engine::AUTOSNAP_DISPLAY, true, false));
+    let mut b = CadApp::new(Session::new(), Services::default());
+    b.load_profile(r#"{"version": 2, "sysvars": {"AUTOSNAP": 25}}"#);
+    let st = &b.session.settings;
+    assert_eq!((st.autosnap_display, st.polarmode, st.otrack), (1, true, true));
+    assert!(b.profile_json().contains(r#""version":2"#));
+}

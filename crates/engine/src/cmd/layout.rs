@@ -978,8 +978,13 @@ fn plot_stamp_text(s: &Session, p: &Value, space: &Space) -> String {
     let f = plotstamp::fields();
     let title = s.state().map(|st| st.title.clone()).unwrap_or_default();
     let page = space.layout().and_then(|n| s.doc().ok()?.layout(n)).map(|l| l.page.clone());
-    let device = str_param(p, "device").or(str_param(p, "printer")).map(str::to_string).or_else(|| page.as_ref().map(|pg| pg.device.clone()));
-    let paper = str_param(p, "paper").map(str::to_string).or_else(|| page.as_ref().map(|pg| pg.paper.clone()));
+    // `stampDevice` / `stampPaper`: the names plot_options resolved a device and its paper from.
+    let device = str_param(p, "stampDevice")
+        .or(str_param(p, "device"))
+        .or(str_param(p, "printer"))
+        .map(str::to_string)
+        .or_else(|| page.as_ref().map(|pg| pg.device.clone()));
+    let paper = str_param(p, "stampPaper").or(str_param(p, "paper")).map(str::to_string).or_else(|| page.as_ref().map(|pg| pg.paper.clone()));
     let scale = match (p.get("fit").and_then(Value::as_bool), p.get("scale").and_then(Value::as_f64)) {
         (Some(true), _) | (None, None) if matches!(space, Space::Model) => "Fit".to_string(),
         (_, Some(k)) => format!("{k}"),

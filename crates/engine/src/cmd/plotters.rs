@@ -479,6 +479,8 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
         return Ok(out);
     };
     o.remove("device");
+    // BridgeTower GP: the names the plot stamp prints (the plotter reads sizes, not names).
+    o.insert("stampDevice".into(), json!(dev.name));
     // A system printer prints unless the plot goes to a file (Plot to file, EXPORTPDF).
     if dev.system && cmd == "plot" && str_param(p, "path").is_none() {
         o.insert("printer".into(), json!(dev.name));
@@ -504,6 +506,7 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
             o.insert("printerPaper".into(), json!(pp.name));
         }
         o.remove("paper");
+        o.insert("stampPaper".into(), json!(pp.name));
         o.insert("width".into(), json!(pp.width));
         o.insert("height".into(), json!(pp.height));
         o.insert("margins".into(), json!(pp.margins));

@@ -579,7 +579,8 @@ impl CadApp {
     /// workspace file (panels, command line) do not already keep.
     pub fn profile_json(&self) -> String {
         json!({
-            "version": 1,
+            // 2: AUTOSNAP's display bits are the user's (BridgeTower GP); before, they were fixed.
+            "version": 2,
             "sysvars": cadcraft_engine::cmd::options::profile(&self.session),
             "aliases": cadcraft_engine::cmd::file::alias_profile(),
             "systemCursor": self.ui.system_cursor,
@@ -608,7 +609,18 @@ impl CadApp {
         }
         let Ok(v) = serde_json::from_str::<Value>(json) else { return };
         if let Some(vars) = v.get("sysvars") {
-            cadcraft_engine::cmd::options::restore(&mut self.session, vars);
+            // A profile from before version 2 saved AUTOSNAP with display bits the user could not
+            // choose (37: no snap tooltip); keep only its tracking bits (8 polar, 16 object snap
+            // tracking) and AutoCAD's display defaults, so upgrading doesn't hide the tooltips.
+            let old = v.get("version").and_then(Value::as_u64).unwrap_or(1) < 2;
+            let mut vars = vars.clone();
+            if old
+                && let Some(n) = vars.get("AUTOSNAP").and_then(Value::as_i64)
+                && let Some(m) = vars.as_object_mut()
+            {
+                m.insert("AUTOSNAP".into(), json!((n & 24) | i64::from(cadcraft_engine::AUTOSNAP_DISPLAY)));
+            }
+            cadcraft_engine::cmd::options::restore(&mut self.session, &vars);
         }
         // The user's aliases (ALIASEDIT) are settings, not drawing data; a malformed section is
         // skipped by the engine without touching the aliases already in use.

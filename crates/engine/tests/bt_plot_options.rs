@@ -48,5 +48,9 @@ fn plot_options_in_pagesetup_and_plot() {
     let o = told(&mut s, json!({ "layout": "Model", "plotStamp": true, "upsideDown": true }));
     assert!(o["plotStampText"].as_str().unwrap().contains("Model"));
     assert_eq!(o["upsideDown"], true);
+    // A device and paper given to the plot are named in the stamp (found on the laptop test).
+    let o = told(&mut s, json!({ "layout": "Model", "device": "CADCraft PNG", "paper": "Letter", "plotStamp": true }));
+    let text = o["plotStampText"].as_str().unwrap();
+    assert!(text.contains("CADCraft PNG") && text.contains("ANSI A"), "{text}");
     assert!(s.execute("plot", &json!({ "layout": "Model", "plotStamp": 1 })).is_err());
 }
