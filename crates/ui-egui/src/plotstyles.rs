@@ -51,7 +51,7 @@ fn window(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
         });
         return None;
     };
-    let names = cadcraft_doc::plot_style_table_names(d);
+    let names = cadcraft_engine::cmd::plot_styles::table_names(d);
     let space = app.session.layout_space();
     let layout = space.layout().and_then(|n| d.layout(n).map(|l| (n.to_string(), l.page.plot_style_table.clone(), l.page.show_plot_styles)));
     let mut sel = temp::<String>(ctx, "pstyle_sel")
@@ -59,7 +59,7 @@ fn window(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
         .or_else(|| layout.as_ref().map(|l| l.1.clone()).filter(|n| names.iter().any(|x| x.eq_ignore_ascii_case(n))))
         .or_else(|| names.first().cloned())
         .unwrap_or_default();
-    let table = cadcraft_doc::plot_style_table(d, &sel);
+    let table = cadcraft_engine::cmd::plot_styles::find(d, &sel);
     let in_drawing = d.plot_style_tables.iter().any(|x| x.name.eq_ignore_ascii_case(&sel));
     let linetypes: Vec<String> =
         d.linetypes.iter().map(|l| l.name.clone()).filter(|n| !n.eq_ignore_ascii_case("ByLayer") && !n.eq_ignore_ascii_case("ByBlock")).collect();
@@ -76,6 +76,9 @@ fn window(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
                     }
                 }
             });
+            if ui.button(crate::tl!("Edit...")).on_hover_text(crate::tl!("Plot Style Table Editor")).clicked() {
+                crate::plotstyle_editor::request(ui.ctx(), &sel);
+            }
             if ui.button(crate::tl!("Copy")).on_hover_text(crate::tl!("Keep an editable copy of this table in the drawing")).clicked() {
                 let stem = sel.rsplit_once('.').map(|(s, _)| s).unwrap_or(&sel);
                 let copy = format!("{stem}-copy");

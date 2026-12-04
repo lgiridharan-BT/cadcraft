@@ -930,7 +930,7 @@ pub(crate) fn properties_section(app: &mut CadApp, ui: &mut egui::Ui) {
         match &layout {
             Some((name, current)) => prop_row(ui, "Plot style table", |ui| {
                 let shown = if current.trim().is_empty() { "None".to_string() } else { current.clone() };
-                let items = std::iter::once("None".to_string()).chain(cadcraft_doc::plot_style_table_names(d));
+                let items = std::iter::once("None".to_string()).chain(cadcraft_engine::cmd::plot_styles::table_names(d));
                 if let Some(n) = pick_menu(ui, &shown, items) {
                     act("pagesetup", json!({ "layout": name, "plotStyleTable": n }));
                 }

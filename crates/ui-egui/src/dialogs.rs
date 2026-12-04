@@ -14,7 +14,10 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     crate::mtext_editor::show(app, ctx);
     crate::line_editor::show(app, ctx);
     crate::quick::quick_properties(app, ctx);
-    let Some(d) = app.ui.dialog.clone() else { return };
+    let Some(d) = app.ui.dialog.clone() else {
+        crate::plotstyle_editor::show(app, ctx);
+        return;
+    };
     let mut open = true;
     match d.as_str() {
         "spacemouse" => crate::spacemouse::dialog(app, ctx, &mut open),
@@ -43,6 +46,8 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     if !open && app.ui.dialog.as_deref() == Some(d.as_str()) {
         app.ui.dialog = None;
     }
+    // The Plot Style Table Editor floats above the dialog that opened it.
+    crate::plotstyle_editor::show(app, ctx);
 }
 
 /// Drafting Settings window: snap/grid modes and spacing, isometric snap, polar tracking and object snaps, editing the session settings directly.

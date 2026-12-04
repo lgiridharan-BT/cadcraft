@@ -62,19 +62,32 @@ fn fit_scale(b: &Bounds2, sheet: &Sheet, o: &PdfOptions) -> f64 {
     pdf::plot_scale(b, sheet, o.fit != Some(false), o.scale)
 }
 
-fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
+/// A raster plot laid out on its sheet: the display list and the view that maps it.
+struct Raster {
+    list: cadcraft_render::DisplayList,
+    /// The whole sheet's view (pixels).
+    view: raster::View,
+    ro: raster::RasterOptions,
+    /// Printable area to keep (the rest is blanked), in sheet pixels (top-left, bottom-right).
+    keep: Option<((f64, f64), (f64, f64))>,
+    /// Pixels per inch the plot was drawn at.
+    dpi: f64,
+}
+
+/// Lay out a raster plot at `dpi`; `cap` keeps the image within [`MAX_PNG_PIXELS`] (PNG files).
+fn raster_plot(d: &Drawing, space: &Space, opts: &Value, dpi: f64, cap: bool) -> Result<Raster> {
     let o = pdf::with_saved_setup(d, space, &PdfOptions::from_json(opts));
     let (sheet, page) = sheet(d, space, &o)?;
-    let dpi = opts.get("resolution").and_then(Value::as_f64).filter(|r| r.is_finite()).unwrap_or(300.0).clamp(50.0, 2400.0);
     // Pixels per paper unit, lowered so the image stays within the caps.
     let mut k = sheet.unit_mm / 25.4 * dpi;
     let (w, h) = (sheet.size.x * k, sheet.size.y * k);
-    let shrink = (MAX_PNG_PIXELS / (w * h).max(1.0)).sqrt().min(16384.0 / w.max(h).max(1.0)).min(1.0);
+    let shrink = if cap { (MAX_PNG_PIXELS / (w * h).max(1.0)).sqrt().min(16384.0 / w.max(h).max(1.0)).min(1.0) } else { 1.0 };
     if !(shrink.is_finite() && shrink > 0.0) {
         return Err(IoError::Format("the sheet is too large to plot as an image".into()));
     }
     k *= shrink;
-    let px = |v: f64| (v * k).round().clamp(1.0, 16384.0) as u32;
+    let limit = if cap { 16384.0 } else { MAX_PRINT_SIDE };
+    let px = |v: f64| (v * k).round().clamp(1.0, limit) as u32;
     let (width, height) = (px(sheet.size.x), px(sheet.size.y));
     let lineweights = o.lineweights.unwrap_or(if space.is_paper() { page.lineweights } else { true });
     let table = cadcraft_doc::plot_style_table(d, &page.plot_style_table).map(Arc::new);
@@ -111,12 +124,98 @@ fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
     let view = raster::View { center, scale: k * s, width, height };
     let px_per_mm = if lineweights { (k / sheet.unit_mm) as f32 } else { 0.0 };
     let ro = raster::RasterOptions { background: Rgb(255, 255, 255), hairline: 1.0, px_per_mm, antialias: true };
-    let mut pm = raster::render(&list, &view, &ro).ok_or_else(|| IoError::Format("render failed".into()))?;
-    if placed {
-        // PDF clips a placed plot to the printable area: blank the rest of the sheet.
-        raster::blank_outside_printable(&mut pm, &sheet.printable, k);
+    // PDF clips a placed plot to the printable area: blank the rest of the sheet.
+    let ph = f64::from(height);
+    let pr = &sheet.printable;
+    let keep = placed.then_some(((pr.min.x * k, ph - pr.max.y * k), (pr.max.x * k, ph - pr.min.y * k)));
+    Ok(Raster { list, view, ro, keep, dpi: dpi * shrink })
+}
+
+fn png(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
+    let dpi = opts.get("resolution").and_then(Value::as_f64).filter(|r| r.is_finite()).unwrap_or(300.0).clamp(50.0, 2400.0);
+    let r = raster_plot(d, space, opts, dpi, true)?;
+    let mut pm = raster::render(&r.list, &r.view, &r.ro).ok_or_else(|| IoError::Format("render failed".into()))?;
+    if let Some((a, b)) = r.keep {
+        raster::blank_outside_pixels(&mut pm, a, b);
     }
     raster::encode_png(&pm).ok_or_else(|| IoError::Format("render failed".into()))
+}
+
+/// Longest side of a printed sheet (pixels): a 60-inch plotter roll at 1200 dpi.
+pub const MAX_PRINT_SIDE: f64 = 72_000.0;
+/// Most pixels one printed tile holds (a 2048 x 2048 tile is 16 MB).
+pub const PRINT_TILE: u32 = 2048;
+
+/// The whole sheet a print covers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrintSheet {
+    /// Sheet size in pixels at `dpi`.
+    pub width: u32,
+    pub height: u32,
+    pub dpi: f64,
+}
+
+/// One tile of a printed sheet: `bgra` rows top-down (blue, green, red, 255), as GDI's 32-bit
+/// device-independent bitmaps take them; `x`, `y` are its top-left in sheet pixels.
+pub struct PrintTile {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub bgra: Vec<u8>,
+}
+
+/// Render a plot for a printer at `dpi`, tile by tile (at most `tile` pixels a side), so a
+/// full-size sheet at the printer's resolution never needs one huge image. `sink` gets the
+/// sheet size and each tile; tiles that are blank paper are skipped. Returns the sheet.
+pub fn print_tiles(
+    d: &Drawing,
+    space: &Space,
+    opts: &Value,
+    dpi: f64,
+    tile: u32,
+    sink: &mut dyn FnMut(&PrintSheet, &PrintTile) -> std::result::Result<(), String>,
+) -> Result<PrintSheet> {
+    let dpi = if dpi.is_finite() { dpi.clamp(50.0, 2400.0) } else { 300.0 };
+    let r = raster_plot(d, space, opts, dpi, false)?;
+    let sheet = PrintSheet { width: r.view.width, height: r.view.height, dpi: r.dpi };
+    let tile = tile.clamp(64, 4096);
+    let (w, h) = (f64::from(r.view.width), f64::from(r.view.height));
+    let mut y = 0;
+    while y < sheet.height {
+        let th = tile.min(sheet.height - y);
+        let mut x = 0;
+        while x < sheet.width {
+            let tw = tile.min(sheet.width - x);
+            // The tile's view: the sheet's view moved so the tile's centre is the image centre.
+            let cx = f64::from(x) + f64::from(tw) / 2.0 - w / 2.0;
+            let cy = f64::from(y) + f64::from(th) / 2.0 - h / 2.0;
+            let center = r.view.center + Vec2::new(cx / r.view.scale, -cy / r.view.scale);
+            let view = raster::View { center, scale: r.view.scale, width: tw, height: th };
+            let mut pm = raster::render(&r.list, &view, &r.ro).ok_or_else(|| IoError::Format("render failed".into()))?;
+            if let Some((a, b)) = r.keep {
+                let (ox, oy) = (f64::from(x), f64::from(y));
+                raster::blank_outside_pixels(&mut pm, (a.0 - ox, a.1 - oy), (b.0 - ox, b.1 - oy));
+            }
+            let mut blank = true;
+            let mut bgra = Vec::with_capacity(tw as usize * th as usize * 4);
+            for p in pm.pixels() {
+                let c = p.demultiply();
+                // Paper is white: blend any transparency over it.
+                let a = u16::from(c.alpha());
+                let over = |v: u8| ((u16::from(v) * a + 255 * (255 - a)) / 255) as u8;
+                let (r_, g, b_) = (over(c.red()), over(c.green()), over(c.blue()));
+                blank &= r_ == 255 && g == 255 && b_ == 255;
+                bgra.extend_from_slice(&[b_, g, r_, 255]);
+            }
+            if !blank {
+                sink(&sheet, &PrintTile { x, y, width: tw, height: th, bgra }).map_err(IoError::Format)?;
+            }
+            x += tw;
+        }
+        y += th;
+    }
+    Ok(sheet)
 }
 
 fn svg(d: &Drawing, space: &Space, opts: &Value) -> Result<Vec<u8>> {
@@ -370,5 +469,56 @@ mod tests {
         assert_eq!((o.window, o.fit, o.scale, o.center), (None, None, Some(0.5), None));
         let o = pdf::with_saved_setup(&d, &sp, &PdfOptions::from_json(&json!({})));
         assert_eq!((o.window, o.fit, o.scale, o.center), (None, None, None, None));
+    }
+
+    /// The sheet printed in tiles (any tile size) is the PNG plot pixel for pixel, and
+    /// "everything black but green" prints that way (BridgeTower GP).
+    #[test]
+    fn printed_tiles_match_the_png_and_keep_green() {
+        use cadcraft_color::Color;
+        use cadcraft_doc::{Lineweight, PlotStyleTable};
+        let mut d = Drawing::new_metric();
+        let thick = |c: u8| Common { color: Color::Index(c), lineweight: Lineweight::Mm100(100), ..Common::default() };
+        d.add(&Space::Model, thick(1), EntityKind::Line(Line { a: Vec3::ZERO, b: Vec3::new(100.0, 0.0, 0.0) })).unwrap();
+        d.add(&Space::Model, thick(3), EntityKind::Line(Line { a: Vec3::new(0.0, 30.0, 0.0), b: Vec3::new(100.0, 30.0, 0.0) })).unwrap();
+        d.add(&Space::Model, thick(5), EntityKind::Line(Line { a: Vec3::new(0.0, 60.0, 0.0), b: Vec3::new(100.0, 60.0, 0.0) })).unwrap();
+        d.plot_style_tables.push(PlotStyleTable::color_dependent("office.ctb", "", |i| {
+            (i != 3).then(|| cadcraft_doc::PlotStyle { color: Some(Rgb(0, 0, 0)), ..cadcraft_doc::PlotStyle::default() })
+        }));
+        let opts = json!({"output": "png", "resolution": 100, "width": 210, "height": 297, "landscape": true, "margins": [5, 5, 5, 5], "plotStyleTable": "office.ctb"});
+        let png = plot(&d, &Space::Model, &opts).unwrap();
+        let img = crate::raster::decode(&png).unwrap();
+        let (w, h) = (img.width(), img.height());
+        let mut sheet = vec![255u8; (w * h * 4) as usize];
+        let mut tiles = 0;
+        let got = print_tiles(&d, &Space::Model, &opts, 100.0, 300, &mut |s, t| {
+            assert_eq!((s.width, s.height), (w, h));
+            for row in 0..t.height {
+                for col in 0..t.width {
+                    let src = ((row * t.width + col) * 4) as usize;
+                    let dst = (((t.y + row) * w + t.x + col) * 4) as usize;
+                    // BGRA to RGBA.
+                    sheet[dst] = t.bgra[src + 2];
+                    sheet[dst + 1] = t.bgra[src + 1];
+                    sheet[dst + 2] = t.bgra[src];
+                    sheet[dst + 3] = 255;
+                }
+            }
+            tiles += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((got.width, got.height, got.dpi), (w, h, 100.0));
+        assert!((1..=12).contains(&tiles), "{tiles} tiles of 300 px");
+        let rgba = img.rgba();
+        let differ = rgba.chunks(4).zip(sheet.chunks(4)).filter(|(a, b)| a[..3] != b[..3]).count();
+        assert!(differ * 1000 < (w * h) as usize, "{differ} pixels differ");
+        let count = |want: [u8; 3]| rgba.chunks(4).filter(|p| p[..3] == want).count();
+        assert!(count([0, 255, 0]) > 100, "green keeps its colour");
+        assert!(count([0, 0, 0]) > 200, "red and blue print black");
+        assert_eq!(count([255, 0, 0]) + count([0, 0, 255]), 0, "no red or blue");
+        // A failing sink stops the print with its error.
+        let e = print_tiles(&d, &Space::Model, &opts, 100.0, 300, &mut |_, _| Err("paper jam".into())).err().unwrap();
+        assert!(e.to_string().contains("paper jam"), "{e}");
     }
 }

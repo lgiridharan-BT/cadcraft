@@ -130,3 +130,26 @@ have no bit for the option, so it isn't saved in DXF or DWG files.
 
 On screen, `TRANSPARENCYDISPLAY` (on by default; the status bar's Transparency button) shows
 transparency; PNG and SVG exports of a drawing always draw it.
+
+## System printers (BridgeTower GP, Windows)
+
+On Windows, every installed printer and plotter (Settings ▸ Printers & scanners: office printers,
+large-format plotters, network and USB printers, "Microsoft Print to PDF") is a device after the
+built-in ones. The list is read in the background at start-up and again every minute.
+
+- Its papers are the driver's (names, sizes and printable area), and its resolution is the
+  driver's.
+- **Properties...** beside the device in the Plot dialog and Page Setup opens the driver's own
+  settings (paper source, quality, colour and so on). They are kept for the session's prints.
+- The Plot dialog's **Number of copies** and **Plot to file** work as in AutoCAD.
+- `plot {device: "<printer>", copies?: 1-999}` prints instead of writing a file. A layout prints
+  on its page setup's paper; `layouts` prints each sheet as its own job. With `path`, the sheet is
+  written as an image instead. EXPORTPDF never prints.
+
+CADCraft draws the sheet itself at the printer's resolution (at most 600 dpi), with the plot
+style table, lineweights and transparency, and sends it to the printer through GDI in 2048-pixel
+tiles. A 36 x 48 in sheet never needs one huge image. The code is `crates/winprint` (the only crate
+with `unsafe` Win32 calls, each with a SAFETY note).
+
+Other systems list no system printers yet (CUPS on macOS and Linux is upstream PR #755). Binary
+`.pc3` files are not read.

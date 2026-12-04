@@ -157,7 +157,75 @@ fn builtin(name: &str, output: PlotOutput, description: &str) -> PlotterConfig {
         orientation: Orientation::Landscape,
         default_paper,
         papers,
+        system: false,
     }
+}
+
+// ---------- System printers ----------
+
+/// A plot sent to a system printer.
+pub struct PrintJob<'a> {
+    /// The printer's name, as [`SystemPrinters::printers`] lists it.
+    pub printer: &'a str,
+    pub drawing: &'a cadcraft_doc::Drawing,
+    pub space: &'a cadcraft_doc::Space,
+    /// The plot options as the PNG plotter takes them (`width`/`height`/`margins` of the paper,
+    /// `landscape`, plot style table, window, scale…), with `paper` the printer's paper name.
+    pub options: &'a Value,
+    /// Copies the printer makes (1..=999).
+    pub copies: u32,
+    /// The print job's name in the printer queue.
+    pub title: &'a str,
+}
+
+/// The installed printers of the operating system, which the desktop app provides (Windows:
+/// every printer in Settings ▸ Printers & scanners, network, USB and "Microsoft Print to PDF").
+pub trait SystemPrinters: Send + Sync {
+    /// The printers, each with the papers its driver offers (sizes and printable areas) and its
+    /// resolution; marked [`PlotterConfig::system`] by the engine.
+    fn printers(&self) -> Vec<PlotterConfig>;
+    /// Show the driver's own Properties dialog for `printer` (its settings are kept for this
+    /// session's prints). `Ok(false)` when the user cancelled it.
+    fn properties(&self, printer: &str) -> std::result::Result<bool, String>;
+    /// Print a sheet; returns a summary (`printer`, `copies`, `dpi`…).
+    fn print(&self, job: &PrintJob) -> std::result::Result<Value, String>;
+}
+
+static SYSTEM_PRINTERS: OnceLock<Box<dyn SystemPrinters>> = OnceLock::new();
+
+/// Install the system's printers (once, at start-up; later calls are ignored).
+pub fn set_system_printers(p: Box<dyn SystemPrinters>) {
+    let _ = SYSTEM_PRINTERS.set(p);
+}
+
+/// The installed system printers provider, if the app has one.
+pub fn system_printers() -> Option<&'static dyn SystemPrinters> {
+    SYSTEM_PRINTERS.get().map(|b| b.as_ref())
+}
+
+/// The system's printers as devices (a name the built-in devices use is skipped).
+fn system_devices() -> Vec<PlotterConfig> {
+    let Some(sp) = system_printers() else { return Vec::new() };
+    let mut v: Vec<PlotterConfig> = sp
+        .printers()
+        .into_iter()
+        .take(MAX_DEVICES)
+        .map(|c| {
+            let mut c = c.sanitized();
+            c.system = true;
+            c.output = PlotOutput::Png;
+            c
+        })
+        .filter(|c| !c.name.is_empty() && !is_builtin(&c.name))
+        .collect();
+    v.sort_by_key(|c| c.name.to_lowercase());
+    v.dedup_by(|a, b| a.name.eq_ignore_ascii_case(&b.name));
+    v
+}
+
+/// Whether `name` is one of the system's printers.
+pub fn is_system_printer(name: &str) -> bool {
+    system_devices().iter().any(|c| c.name.eq_ignore_ascii_case(name.trim()))
 }
 
 fn builtins() -> Vec<PlotterConfig> {
@@ -183,10 +251,14 @@ fn user_devices() -> Vec<PlotterConfig> {
     out
 }
 
-/// Every device: the built-in ones first, then the user's.
+/// Every device: the built-in ones first, then the system's printers, then the user's (a user
+/// device named like a system printer is hidden by it).
 pub fn devices() -> Vec<PlotterConfig> {
     let mut v = builtins();
-    v.extend(user_devices());
+    let system = system_devices();
+    let user: Vec<PlotterConfig> = user_devices().into_iter().filter(|u| !system.iter().any(|s| s.name.eq_ignore_ascii_case(&u.name))).collect();
+    v.extend(system);
+    v.extend(user);
     v
 }
 
@@ -204,6 +276,9 @@ pub fn find_device(name: &str) -> Option<PlotterConfig> {
     }
     if let Some((b, o, d)) = BUILTIN.iter().find(|(b, _, _)| b.eq_ignore_ascii_case(n)) {
         return Some(builtin(b, *o, d));
+    }
+    if let Some(c) = system_devices().into_iter().find(|c| c.name.eq_ignore_ascii_case(n)) {
+        return Some(c);
     }
     let st = store();
     let direct = cadcraft_doc::plotter_file_name(n).and_then(|f| PlotterConfig::from_file_text(&(st.read)(&f).ok()?).ok());
@@ -335,6 +410,10 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
         return Ok(out);
     };
     o.remove("device");
+    // A system printer prints unless the plot goes to a file (Plot to file, EXPORTPDF).
+    if dev.system && cmd == "plot" && str_param(p, "path").is_none() {
+        o.insert("printer".into(), json!(dev.name));
+    }
     let output = if cmd == "exportpdf" { PlotOutput::Pdf } else { by_path.unwrap_or(dev.output) };
     o.insert("output".into(), json!(output.as_str()));
     o.insert("resolution".into(), json!(dev.resolution));
@@ -351,6 +430,10 @@ pub(crate) fn plot_options(s: &Session, p: &Value, cmd: &str) -> Result<Value> {
         None => None,
     };
     if let Some(pp) = paper {
+        if dev.system {
+            // The driver picks its paper by name.
+            o.insert("printerPaper".into(), json!(pp.name));
+        }
         o.remove("paper");
         o.insert("width".into(), json!(pp.width));
         o.insert("height".into(), json!(pp.height));

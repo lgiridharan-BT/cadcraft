@@ -448,3 +448,36 @@ fn edit_mode_leaves_out_a_selected_hatch_the_viewport_does_not_draw() {
     assert_eq!(app.hatch_dlg.as_ref().map(|d| d.edit.clone()), Some(Vec::new()), "a hatch the viewport does not draw must not be edited");
     assert!(app.session.running.is_some(), "HATCHPICK must be asking for a hatch");
 }
+
+/// BridgeTower GP: the Transparency row of the Hatch dialog, like AutoCAD's.
+#[test]
+fn transparency_in_the_dialog() {
+    let (mut s, r) = session_with_rect();
+    // Create mode starts from HPTRANSPARENCY and sends it with the hatch.
+    s.execute("setvar", &json!({ "name": "HPTRANSPARENCY", "value": 35 })).unwrap();
+    let mut st = create_state(s.doc().unwrap(), 1, false);
+    assert_eq!(st.fill.transparency, "35");
+    st.handles = vec![r];
+    let (cmd, p) = ok_call(&st).unwrap();
+    assert_eq!((cmd, p["transparency"].clone()), ("hatch", json!(35)));
+    let h = s.execute(cmd, &p).unwrap()["handle"].as_str().unwrap().to_string();
+    let hh = Handle::parse_hex(&h).unwrap();
+    assert_eq!(s.doc().unwrap().entity(hh).unwrap().common.transparency, cadcraft_doc::Transparency::Percent(35));
+    // "use current" is sent as is and the hatch takes the current transparency.
+    st.fill.transparency = "use current".into();
+    assert_eq!(ok_call(&st).unwrap().1["transparency"], "use current");
+    // Edit mode shows the hatch's own and sends it only when it changed.
+    let mut ed = edit_state(s.doc().unwrap(), 2, vec![hh]).unwrap();
+    assert_eq!(ed.fill.transparency, "35");
+    assert!(ok_call(&ed).is_none_or(|(_, p)| p.get("transparency").is_none()));
+    ed.fill.transparency = "ByBlock".into();
+    let (cmd, p) = ok_call(&ed).unwrap();
+    assert_eq!((cmd, p["transparency"].clone()), ("hatchedit", json!("ByBlock")));
+    s.execute(cmd, &p).unwrap();
+    assert_eq!(s.doc().unwrap().entity(hh).unwrap().common.transparency, cadcraft_doc::Transparency::ByBlock);
+    // Stored values outside 0-90 read as the default.
+    assert_eq!(transparency_setting("95", true), "use current");
+    assert_eq!(transparency_setting(" bylayer ", true), "ByLayer");
+    assert_eq!(transparency_setting("12%", false), "12");
+    assert_eq!(transparency_param("40"), json!(40));
+}

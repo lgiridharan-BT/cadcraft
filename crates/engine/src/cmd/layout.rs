@@ -14,7 +14,7 @@ use super::{CommandSpec, bad, bool_or, find_command, point_param, point_value, s
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 use viewports::MviewM;
 
-mod plotstyle;
+pub mod plotstyle;
 mod prompts;
 mod viewports;
 
@@ -767,6 +767,8 @@ fn run_pagesetup(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if let Some(v) = str_param(p, "plotStyleTable") {
         page.plot_style_table = v.chars().take(260).collect();
+        // A table from the Plot Styles folder travels with the drawing from now on.
+        plotstyle::adopt(s.doc_mut()?, &page.plot_style_table);
     }
     if let Some(v) = p.get("displayPlotStyles").and_then(Value::as_bool) {
         page.show_plot_styles = v;
@@ -890,6 +892,24 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
     if is_image && sheets.as_ref().is_some_and(|names| names.len() > 1) {
         return Err(bad(cmd, "`layouts` with several sheets needs PDF output; PNG and SVG hold one sheet, so plot each layout separately"));
     }
+    // Tables from the Plot Styles folder that this plot names go into the drawing first, so the
+    // plotter (which only sees the drawing) finds them, as AutoCAD reads them from its folder.
+    let mut wanted: Vec<String> = s.doc()?.layouts.iter().map(|l| l.page.plot_style_table.clone()).collect();
+    wanted.extend(str_param(p, "plotStyleTable").map(str::to_string));
+    let missing = {
+        let d = s.doc()?;
+        wanted.iter().any(|n| !cadcraft_doc::no_plot_style_table(n) && cadcraft_doc::plot_style_table(d, n).is_none())
+    };
+    if missing {
+        let d = s.doc_mut()?;
+        for n in &wanted {
+            plotstyle::adopt(d, n);
+        }
+    }
+    // A system printer (Windows printers and plotters): the sheet goes to the printer.
+    if let Some(printer) = opts.get("printer").and_then(Value::as_str).map(str::to_string) {
+        return print_to_system(s, p, &opts, &space, sheets.as_deref(), &printer, cmd);
+    }
     let bytes = hook(s.doc()?, &space, &opts).map_err(|e| bad(cmd, e))?;
     let layout = match &sheets {
         Some(names) => names.first().cloned().unwrap_or_default(),
@@ -919,6 +939,54 @@ fn run_plot(s: &mut Session, p: &Value, cmd: &str) -> Result<Value> {
         }
         None => Ok(json!({ "data": base64_encode(&bytes), "bytes": bytes.len(), "layout": layout, "pages": pages, "format": format })),
     }
+}
+
+/// PLOT to a system printer: each sheet (`layouts`, else `space`) is one print job of `copies`
+/// copies, rendered on the printer's paper at its resolution.
+fn print_to_system(s: &Session, p: &Value, opts: &Value, space: &Space, sheets: Option<&[String]>, printer: &str, cmd: &str) -> Result<Value> {
+    let sp = super::plotters::system_printers().ok_or_else(|| bad(cmd, "printing to system printers is not available in this build"))?;
+    let copies = match p.get("copies") {
+        None => 1,
+        Some(v) => v.as_u64().filter(|c| (1..=999).contains(c)).ok_or_else(|| bad(cmd, "`copies` must be 1 to 999"))? as u32,
+    };
+    let d = s.doc()?;
+    let spaces: Vec<Space> = match sheets {
+        Some(names) if !names.is_empty() => {
+            names.iter().map(|n| if n.eq_ignore_ascii_case("model") { Space::Model } else { Space::Paper(n.clone()) }).collect()
+        }
+        _ => vec![space.clone()],
+    };
+    let title = s.state().map(|st| st.title.clone()).unwrap_or_default();
+    let mut out = Vec::new();
+    for sp_i in &spaces {
+        let mut o = opts.clone();
+        if let Some(m) = o.as_object_mut() {
+            m.insert("output".into(), json!("png"));
+            m.remove("printer");
+            m.remove("layouts");
+            // A layout prints on its own page setup's paper unless the plot names one.
+            if p.get("paper").is_none()
+                && let Space::Paper(n) = sp_i
+                && let Some(l) = d.layout(n)
+            {
+                for k in ["width", "height", "margins"] {
+                    m.remove(k);
+                }
+                if p.get("landscape").is_none() {
+                    m.insert("landscape".into(), json!(l.page.landscape));
+                }
+                m.insert("printerPaper".into(), json!(l.page.paper));
+                m.insert("sheetSize".into(), json!([l.page.width_mm, l.page.height_mm]));
+            }
+        }
+        let job_title = format!("{} - {}", if title.is_empty() { "CADCraft" } else { title.as_str() }, sp_i.tab_name());
+        let r = sp
+            .print(&super::plotters::PrintJob { printer, drawing: d, space: sp_i, options: &o, copies, title: &job_title })
+            .map_err(|e| bad(cmd, format!("{printer}: {e}")))?;
+        out.push(r);
+    }
+    let layout = spaces.first().map(|x| x.tab_name().to_string()).unwrap_or_default();
+    Ok(json!({ "printed": true, "printer": printer, "copies": copies, "layout": layout, "pages": spaces.len(), "jobs": out }))
 }
 
 /// The model-space rectangle a plot of `plotArea` covers: `extents` (default) plots everything,

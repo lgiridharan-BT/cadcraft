@@ -115,10 +115,29 @@ pub struct PlotStyle {
     pub join: JoinStyle,
     #[serde(skip_serializing_if = "is_default")]
     pub fill: FillStyle,
+    /// Enable dithering (AutoCAD's default On). Kept for the device; CADCraft's PDF, PNG and SVG
+    /// output and its printing draw exact colours, so it doesn't change the result.
+    #[serde(skip_serializing_if = "is_true")]
+    pub dither: bool,
+    /// Physical pen number 1..=32 for pen plotters; 0 = Automatic.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub pen: u16,
+    /// Virtual pen number 1..=255 for plotters without pens; 0 = Automatic.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub virtual_pen: u16,
+    /// Adaptive adjustment of the linetype scale to complete the pattern (default On).
+    #[serde(skip_serializing_if = "is_true")]
+    pub adaptive: bool,
 }
 
 fn is_false(b: &bool) -> bool {
     !*b
+}
+fn is_true(b: &bool) -> bool {
+    *b
+}
+fn is_zero(v: &u16) -> bool {
+    *v == 0
 }
 fn is_full(s: &u8) -> bool {
     *s >= 100
@@ -177,6 +196,10 @@ impl PlotStyle {
             end: EndStyle::Object,
             join: JoinStyle::Object,
             fill: FillStyle::Object,
+            dither: true,
+            pen: 0,
+            virtual_pen: 0,
+            adaptive: true,
         }
     }
     /// Whether the style leaves the colour alone.
@@ -211,8 +234,15 @@ pub enum PlotStyleKind {
     Named,
 }
 
+/// The lineweights (mm) a table offers its styles, as AutoCAD's Edit Lineweights lists them by
+/// default.
+pub const STANDARD_LINEWEIGHTS_MM: [f64; 27] = [
+    0.0, 0.05, 0.09, 0.10, 0.13, 0.15, 0.18, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.53, 0.60, 0.65, 0.70, 0.80, 0.90, 1.00, 1.06, 1.20, 1.40,
+    1.58, 2.00, 2.11,
+];
+
 /// A plot style table.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PlotStyleTable {
     /// File name, such as `monochrome.ctb`.
@@ -220,6 +250,33 @@ pub struct PlotStyleTable {
     pub description: String,
     pub kind: PlotStyleKind,
     pub styles: Vec<PlotStyle>,
+    /// General tab: "Apply global scale factor to non-ISO linetypes".
+    #[serde(skip_serializing_if = "is_false")]
+    pub apply_global_scale: bool,
+    /// The global scale factor (default 1).
+    #[serde(skip_serializing_if = "is_one")]
+    pub global_scale: f64,
+    /// The lineweights (mm) the table offers (Edit Lineweights); empty = the standard list.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub lineweights_mm: Vec<f64>,
+}
+
+impl Default for PlotStyleTable {
+    fn default() -> Self {
+        PlotStyleTable {
+            name: String::new(),
+            description: String::new(),
+            kind: PlotStyleKind::default(),
+            styles: Vec::new(),
+            apply_global_scale: false,
+            global_scale: 1.0,
+            lineweights_mm: Vec::new(),
+        }
+    }
+}
+
+fn is_one(v: &f64) -> bool {
+    *v == 1.0
 }
 
 impl PlotStyleTable {
@@ -234,14 +291,21 @@ impl PlotStyleTable {
                 s
             })
             .collect();
-        PlotStyleTable { name: name.into(), description: description.into(), kind: PlotStyleKind::ColorDependent, styles }
+        PlotStyleTable {
+            name: name.into(),
+            description: description.into(),
+            kind: PlotStyleKind::ColorDependent,
+            styles,
+            ..PlotStyleTable::default()
+        }
     }
 
     /// A named table holding `Normal` (object properties) followed by `styles`.
     pub fn named(name: &str, description: &str, styles: Vec<PlotStyle>) -> PlotStyleTable {
         let mut all = vec![PlotStyle::object(NORMAL_STYLE)];
         all.extend(styles);
-        PlotStyleTable { name: name.into(), description: description.into(), kind: PlotStyleKind::Named, styles: all }.sanitized()
+        PlotStyleTable { name: name.into(), description: description.into(), kind: PlotStyleKind::Named, styles: all, ..PlotStyleTable::default() }
+            .sanitized()
     }
 
     /// A built-in table by name (case-insensitive; a `.ctb` extension may be left out).
@@ -281,6 +345,11 @@ impl PlotStyleTable {
         }
     }
 
+    /// The lineweights (mm) the table offers its styles: its own list, else the standard one.
+    pub fn lineweights(&self) -> Vec<f64> {
+        if self.lineweights_mm.is_empty() { STANDARD_LINEWEIGHTS_MM.to_vec() } else { self.lineweights_mm.clone() }
+    }
+
     /// Whether this table is colour-dependent.
     pub fn is_color_dependent(&self) -> bool {
         self.kind == PlotStyleKind::ColorDependent
@@ -312,8 +381,19 @@ impl PlotStyleTable {
             s.description = cut(&s.description);
             s.screening = s.screening.min(100);
             s.lineweight = s.lineweight.map(|w| w.min(211));
+            s.pen = s.pen.min(32);
+            s.virtual_pen = s.virtual_pen.min(255);
             s.linetype = s.linetype.take().map(|l| cut(l.trim())).filter(|l| !l.is_empty());
         }
+        if !(self.global_scale.is_finite() && self.global_scale > 0.0) {
+            self.global_scale = 1.0;
+        }
+        self.global_scale = self.global_scale.min(1e6);
+        self.lineweights_mm.retain(|w| w.is_finite() && (0.0..=2.11).contains(w));
+        self.lineweights_mm.iter_mut().for_each(|w| *w = (*w * 100.0).round() / 100.0);
+        self.lineweights_mm.sort_by(f64::total_cmp);
+        self.lineweights_mm.dedup();
+        self.lineweights_mm.truncate(64);
         match self.kind {
             PlotStyleKind::ColorDependent => {
                 self.styles.truncate(CTB_STYLES);

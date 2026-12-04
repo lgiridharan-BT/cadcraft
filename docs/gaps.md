@@ -96,7 +96,7 @@ Detail: [hardware-parity.md](hardware-parity.md).
 |---|---|---|
 | H1 | 3Dconnexion SpaceMouse: 2D pan and zoom through raw HID on Windows and Linux landed (#650, Tools ▸ 3D Mouse; PR #983 open); none on macOS or the web, no 3D navigation (needs 3D views), not yet checked on a physical device in #650 | 6–10 + human |
 | H2 | Multi-monitor: floating palettes on other screens, per-monitor DPI (the Windows 11 DPI fix is in open PR #668, which replaced the closed PR #110) | 4–6 |
-| H3 | **[alpha blocker]** System printers (PC3 devices) beyond PDF, PNG and SVG plotter devices (CUPS printing on macOS and Linux is open PR #755) | 6–10 |
+| H3 | **[alpha blocker]** System printers on macOS and Linux (CUPS is open PR #755). Windows printers and plotters print through GDI with driver papers, Properties and copies (BridgeTower GP, [plotters.md](plotters.md)); `.pc3` files aren't read | 6–10 |
 | H4 | Pen tablets / digitizer (TABLET) | 3–5 + human |
 | H5 | Screen magnifier tracking: the system-cursor option landed (PR #187); issue #39 is still open | 1–2 |
 

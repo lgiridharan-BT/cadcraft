@@ -27,8 +27,8 @@ pub use pick::{HatchPicks, PickMode};
 
 pub fn specs() -> Vec<CommandSpec> {
     vec![
-        CommandSpec::new("hatch", "Hatch...", run_hatch).menu(&["Draw", "Hatch..."]).alias(&["h", "bh", "-hatch"]).params("{points?: [[x,y]] (internal points) and/or handles?: [hex] (closed objects), pattern?: \"ANSI31\" (built in, or defined by patternFile | patternText), patternFile?: path to a .pat file | patternText?: its contents (loads the patterns it defines), scale?, angle? (degrees), associative? (HPASSOC), separate? (HPSEPARATE: a hatch per point/object), origin?: [x,y] (HPORIGIN) | originMode?: \"current\"|\"bottomLeft\"|\"bottomRight\"|\"topLeft\"|\"topRight\"|\"center\" (HPORIGINMODE), style?: \"normal\"|\"outer\"|\"ignore\" (HPISLANDDETECTION)} — gaps up to HPGAPTOL close").interactive(|s| Ok(Box::new(HatchM::new(s, false)))),
-        CommandSpec::new("gradient", "Gradient...", run_gradient).menu(&["Draw", "Gradient..."]).alias(&["gd"]).params("{points? and/or handles?, name?: \"LINEAR\"|\"CYLINDER\"|\"CURVED\"|\"SPHERICAL\"|\"HEMISPHERICAL\" or INV… (colours swapped), color1?, color2?, angle? (degrees), centered? (default true)}").interactive(|s| Ok(Box::new(HatchM::new(s, true)))),
+        CommandSpec::new("hatch", "Hatch...", run_hatch).menu(&["Draw", "Hatch..."]).alias(&["h", "bh", "-hatch"]).params("{points?: [[x,y]] (internal points) and/or handles?: [hex] (closed objects), pattern?: \"ANSI31\" (built in, or defined by patternFile | patternText), patternFile?: path to a .pat file | patternText?: its contents (loads the patterns it defines), scale?, angle? (degrees), associative? (HPASSOC), separate? (HPSEPARATE: a hatch per point/object), origin?: [x,y] (HPORIGIN) | originMode?: \"current\"|\"bottomLeft\"|\"bottomRight\"|\"topLeft\"|\"topRight\"|\"center\" (HPORIGINMODE), style?: \"normal\"|\"outer\"|\"ignore\" (HPISLANDDETECTION), transparency?: \"use current\"|\"ByLayer\"|\"ByBlock\"|0-90 (HPTRANSPARENCY)} — gaps up to HPGAPTOL close").interactive(|s| Ok(Box::new(HatchM::new(s, false)))),
+        CommandSpec::new("gradient", "Gradient...", run_gradient).menu(&["Draw", "Gradient..."]).alias(&["gd"]).params("{points? and/or handles?, name?: \"LINEAR\"|\"CYLINDER\"|\"CURVED\"|\"SPHERICAL\"|\"HEMISPHERICAL\" or INV… (colours swapped), color1?, color2?, angle? (degrees), centered? (default true), transparency?: \"use current\"|\"ByLayer\"|\"ByBlock\"|0-90 (HPTRANSPARENCY)}").interactive(|s| Ok(Box::new(HatchM::new(s, true)))),
         CommandSpec::new("boundary", "Boundary...", run_boundary).menu(&["Draw", "Boundary..."]).alias(&["bo", "bpoly"]).params("{points: [[x,y]]}").interactive(|_| Ok(Box::new(BoundaryM { region: false }))),
         CommandSpec::new("region", "Region", run_region)
             .menu(&["Draw", "Region"])
@@ -36,7 +36,7 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{handles?}")
             // Typed with nothing selected it asks for objects, as in AutoCAD, rather than converting none.
             .interactive(|_| Ok(Box::new(SelectRun::new("region", "REGION")))),
-        CommandSpec::new("hatchedit", "Hatch Edit", edit::run_hatchedit).menu(&["Modify", "Object", "Hatch..."]).alias(&["he", "-hatchedit"]).params("{handles?, pattern?, scale?, angle?, gradient?: {name?, color1?, color2?, angle? (degrees), centered?} (makes or changes a gradient fill; `pattern` turns it back), associative?: bool (false unlinks; true links each loop to a closed object of the same shape, or to `boundary` objects), boundary?: [hex], addPoints?: [[x,y]], addBoundary?: [hex], removeLoops?: [zero-based index] (geometry edits require one hatch), style?, origin? | originMode?, separate?: true, recreate?: \"polyline\"|\"region\", associate?: bool (link to the recreated boundary)}").interactive(|s| Ok(Box::new(edit::HatchEditM::new(s)))),
+        CommandSpec::new("hatchedit", "Hatch Edit", edit::run_hatchedit).menu(&["Modify", "Object", "Hatch..."]).alias(&["he", "-hatchedit"]).params("{handles?, pattern?, scale?, angle?, gradient?: {name?, color1?, color2?, angle? (degrees), centered?} (makes or changes a gradient fill; `pattern` turns it back), associative?: bool (false unlinks; true links each loop to a closed object of the same shape, or to `boundary` objects), boundary?: [hex], addPoints?: [[x,y]], addBoundary?: [hex], removeLoops?: [zero-based index] (geometry edits require one hatch), style?, origin? | originMode?, separate?: true, recreate?: \"polyline\"|\"region\", associate?: bool (link to the recreated boundary), transparency?: \"ByLayer\"|\"ByBlock\"|0-90}").interactive(|s| Ok(Box::new(edit::HatchEditM::new(s)))),
         CommandSpec::new("hatchgenerateboundary", "Generate Boundary", edit::run_hatchgenerateboundary)
             .params("{handles?} (a closed polyline around each boundary loop of the hatches, which stay as they are) → handles")
             .interactive(|_| Ok(Box::new(SelectRun::new("hatchgenerateboundary", "HATCHGENERATEBOUNDARY")))),
@@ -308,6 +308,9 @@ struct HatchSettings {
     origin: Vec2,
     origin_mode: OriginMode,
     style: u8,
+    /// HPTRANSPARENCY as stored ("use current", "ByLayer", "ByBlock" or "0".."90"): "use current"
+    /// leaves new hatches at CETRANSPARENCY.
+    transparency: String,
 }
 
 impl HatchSettings {
@@ -345,6 +348,10 @@ impl HatchSettings {
             style: str_param(p, "style")
                 .and_then(island_style)
                 .unwrap_or_else(|| s.doc().map_or(0, |d| d.header.i64("HPISLANDDETECTION", 0).clamp(0, 2) as u8)),
+            transparency: p
+                .get("transparency")
+                .and_then(|v| crate::sysvars::transparency_setting(v, true))
+                .unwrap_or_else(|| s.doc().map_or_else(|_| "use current".into(), |d| d.header.str("HPTRANSPARENCY", "use current"))),
         }
     }
     fn hatch(&self, mut loops: Vec<HatchLoop>) -> EntityKind {
@@ -378,6 +385,9 @@ fn make(s: &mut Session, p: &Value, gradient: bool) -> Result<Value> {
     }
     if str_param(p, "originMode").is_some_and(|t| OriginMode::parse(t).is_none()) {
         return Err(bad(cmd, "unknown `originMode`"));
+    }
+    if p.get("transparency").is_some_and(|v| !v.is_null() && crate::sysvars::transparency_setting(v, true).is_none()) {
+        return Err(bad(cmd, "`transparency` is \"use current\", \"ByLayer\", \"ByBlock\" or 0 to 90"));
     }
     if gradient && str_param(p, "name").is_some_and(|t| gradient_name(t).is_none()) {
         return Err(bad(cmd, format!("unknown gradient `name`; use one of {}", GRADIENT_NAMES.join(", "))));
@@ -467,8 +477,13 @@ fn add_hatches(s: &mut Session, st: &HatchSettings, groups: Vec<Vec<HatchLoop>>)
         vec![all]
     };
     let mut out = Vec::new();
+    // HPTRANSPARENCY overrides CETRANSPARENCY unless it says "use current".
+    let transparency = crate::sysvars::transparency_of(&st.transparency);
     for loops in groups.into_iter().filter(|g| !g.is_empty()) {
         let h = s.add_entity(st.hatch(loops))?;
+        if let Some(t) = transparency {
+            s.doc_mut()?.modify_entity(h, |e| e.common.transparency = t)?;
+        }
         // Hatches go under other objects (HPDRAWORDER = behind boundary).
         let space = s.space();
         if let Some(store) = s.doc_mut()?.space_mut(&space) {
@@ -572,6 +587,7 @@ enum HatchAsk {
     Scale,
     Angle,
     Origin,
+    Transparency,
 }
 
 struct HatchM {
@@ -645,6 +661,15 @@ impl HatchM {
                 self.settings.angle = a;
                 s.doc_mut()?.header.set_f64("HPANG", a);
             }
+            HatchAsk::Transparency => {
+                // As AutoCAD's -HATCH Transparency: the answer sets HPTRANSPARENCY.
+                let Some(v) = crate::sysvars::transparency_setting(&Value::String(t.to_string()), true) else {
+                    s.echo("Enter a value from 0 to 90, Use current, ByLayer or ByBlock.");
+                    return Ok(false);
+                };
+                self.settings.transparency = v.clone();
+                s.doc_mut()?.header.set_str("HPTRANSPARENCY", &v);
+            }
             HatchAsk::Origin => {
                 let mode = match t {
                     "Bottom left" => OriginMode::BottomLeft,
@@ -709,6 +734,11 @@ impl Interactive for HatchM {
                 return Prompt::new("Specify an angle for the hatch pattern", Accept::NUMBER).default(d);
             }
             Some(HatchAsk::Origin) => return Prompt::new("Specify the pattern origin", Accept::POINT).kw(&ORIGIN_KW).default("Use current"),
+            Some(HatchAsk::Transparency) => {
+                return Prompt::new("Enter hatch transparency value (0-90)", Accept::TEXT)
+                    .kw(&["Use current", "ByLayer", "ByBlock"])
+                    .default(self.settings.transparency.clone());
+            }
             None => {}
         }
         // The pattern picker stays offered while boundaries are picked: a choice sets the pattern.
@@ -722,6 +752,7 @@ impl Interactive for HatchM {
                 "Angle",
                 "Origin",
                 "sEparate",
+                "tRansparency",
             ]));
         }
         picker(Prompt::new("Pick internal point", Accept::POINT).kw(&[
@@ -733,6 +764,7 @@ impl Interactive for HatchM {
             "Angle",
             "Origin",
             "sEparate",
+            "tRansparency",
         ]))
     }
     fn input(&mut self, s: &mut Session, i: Input) -> Result<Step> {
@@ -789,6 +821,7 @@ impl Interactive for HatchM {
                     "sCale" => self.asking = Some(HatchAsk::Scale),
                     "Angle" => self.asking = Some(HatchAsk::Angle),
                     "Origin" => self.asking = Some(HatchAsk::Origin),
+                    "tRansparency" => self.asking = Some(HatchAsk::Transparency),
                     "sEparate" => {
                         self.settings.separate = !self.settings.separate;
                         s.doc_mut()?.header.set_i64("HPSEPARATE", i64::from(self.settings.separate));

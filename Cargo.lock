@@ -690,6 +690,7 @@ dependencies = [
  "cadcraft-io",
  "cadcraft-mcp",
  "cadcraft-ui-egui",
+ "cadcraft-winprint",
  "chrono",
  "clap",
  "craft-ui",
@@ -909,6 +910,16 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+]
+
+[[package]]
+name = "cadcraft-winprint"
+version = "0.21.0"
+dependencies = [
+ "cadcraft-engine",
+ "cadcraft-io",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

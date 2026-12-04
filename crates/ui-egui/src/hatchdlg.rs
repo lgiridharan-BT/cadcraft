@@ -41,6 +41,8 @@ pub struct Fill {
     pub associative: bool,
     /// Island detection: 0 normal, 1 outer, 2 ignore.
     pub style: u8,
+    /// "use current" (create mode only: CETRANSPARENCY), "ByLayer", "ByBlock" or "0".."90".
+    pub transparency: String,
 }
 
 /// The dialog while open (and while a pick it started runs).
@@ -94,6 +96,7 @@ pub fn create_state(d: &Drawing, uid: u64, gradient: bool) -> HatchDlgState {
         origin_mode: origin_mode.into(),
         associative: h.i64("HPASSOC", 1) != 0,
         style: u8::try_from(h.i64("HPISLANDDETECTION", 0).clamp(0, 2)).unwrap_or(0),
+        transparency: transparency_setting(&h.str("HPTRANSPARENCY", "use current"), true),
     };
     HatchDlgState {
         opened: fill.clone(),
@@ -128,6 +131,7 @@ pub fn edit_state(d: &Drawing, uid: u64, handles: Vec<Handle>) -> Option<HatchDl
     f.angle = Some(first.angle.to_degrees()).filter(|a| a.is_finite()).unwrap_or(0.0);
     f.associative = first.associative;
     f.style = first.style.min(2);
+    f.transparency = hatches.first().and_then(|h| d.entity(*h)).map(|e| e.common.transparency.name()).unwrap_or_else(|| "ByLayer".into());
     f.specified = false;
     f.origin = None;
     if let Some(g) = &first.gradient {
@@ -150,6 +154,28 @@ pub fn edit_state(d: &Drawing, uid: u64, handles: Vec<Handle>) -> Option<HatchDl
     }
     st.separate = false;
     Some(st)
+}
+
+/// A stored transparency setting as the dialog shows it: "use current" (when allowed), "ByLayer",
+/// "ByBlock" or "0".."90"; anything else reads as the default.
+fn transparency_setting(t: &str, current: bool) -> String {
+    let t = t.trim();
+    if t.eq_ignore_ascii_case("bylayer") {
+        "ByLayer".into()
+    } else if t.eq_ignore_ascii_case("byblock") {
+        "ByBlock".into()
+    } else if let Some(p) = t.trim_end_matches('%').parse::<f64>().ok().filter(|p| (0.0..=90.0).contains(p)) {
+        format!("{}", p.round() as u8)
+    } else if current {
+        "use current".into()
+    } else {
+        "ByLayer".into()
+    }
+}
+
+/// The transparency as HATCH and HATCHEDIT take it: a number for a percentage.
+fn transparency_param(t: &str) -> Value {
+    t.parse::<u8>().map_or_else(|_| json!(t), |p| json!(p))
 }
 
 fn style_name(s: u8) -> &'static str {
@@ -196,6 +222,7 @@ pub fn ok_call(st: &HatchDlgState) -> Option<(&'static str, Value)> {
         p.insert("associative".into(), json!(f.associative));
         p.insert("separate".into(), json!(st.separate));
         p.insert("style".into(), json!(style_name(f.style)));
+        p.insert("transparency".into(), transparency_param(&f.transparency));
         match (f.specified, f.origin) {
             (true, Some(o)) => p.insert("origin".into(), json!(o)),
             (true, None) => p.insert("originMode".into(), json!(f.origin_mode)),
@@ -243,6 +270,9 @@ pub fn ok_call(st: &HatchDlgState) -> Option<(&'static str, Value)> {
     }
     if f.style != o.style {
         p.insert("style".into(), json!(style_name(f.style)));
+    }
+    if f.transparency != o.transparency && f.transparency != "use current" {
+        p.insert("transparency".into(), transparency_param(&f.transparency));
     }
     if f.specified {
         match f.origin {
@@ -598,6 +628,37 @@ fn options_ui(ui: &mut egui::Ui, st: &mut HatchDlgState, action: &mut Action) {
     ui.radio_value(&mut st.fill.style, 0, crate::tl!("Normal"));
     ui.radio_value(&mut st.fill.style, 1, crate::tl!("Outer"));
     ui.radio_value(&mut st.fill.style, 2, crate::tl!("Ignore"));
+    transparency_ui(ui, &mut st.fill.transparency, st.edit.is_empty());
+}
+
+/// Hatch transparency, as AutoCAD offers it: Use current (new hatches only), ByLayer, ByBlock
+/// or a value from 0 to 90 % with its slider.
+fn transparency_ui(ui: &mut egui::Ui, t: &mut String, create: bool) {
+    ui.label(crate::tl!("Transparency"));
+    let value = t.parse::<u8>().ok();
+    let shown = match (value, t.as_str()) {
+        (Some(_), _) => crate::tl!("Transparency value").to_string(),
+        (None, "use current") => crate::tl!("Use current").to_string(),
+        (None, other) => other.to_string(),
+    };
+    craft_ui::ComboBox::from_id_salt("hatch_transparency").selected_text(shown).width(170.0).show_ui(ui, |ui| {
+        if create && ui.selectable_label(t == "use current", crate::tl!("Use current")).clicked() {
+            *t = "use current".into();
+        }
+        for k in ["ByLayer", "ByBlock"] {
+            if ui.selectable_label(t == k, k).clicked() {
+                *t = k.into();
+            }
+        }
+        if ui.selectable_label(value.is_some(), crate::tl!("Transparency value")).clicked() && value.is_none() {
+            *t = "0".into();
+        }
+    });
+    if let Some(mut v) = value
+        && ui.add(egui::Slider::new(&mut v, 0..=90).suffix(" %")).on_hover_text(crate::tl!("0 is opaque; 90 is the most transparent")).changed()
+    {
+        *t = v.to_string();
+    }
 }
 
 #[cfg(test)]

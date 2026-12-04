@@ -618,7 +618,7 @@ struct PageChoices {
 
 impl PageChoices {
     fn new(ctx: &egui::Context, d: &cadcraft_doc::Drawing) -> Self {
-        PageChoices { devices: device_choices(ctx), styles: cadcraft_doc::plot_style_table_names(d) }
+        PageChoices { devices: device_choices(ctx), styles: cadcraft_engine::cmd::plot_styles::table_names(d) }
     }
 }
 
@@ -698,6 +698,27 @@ fn page_rows(
         }
     });
     ui.end_row();
+    // A Windows printer: its driver's own Properties dialog (paper source, quality, colour…), as
+    // AutoCAD's Properties button opens it.
+    if let Some(sp) = cadcraft_engine::cmd::plotters::system_printers()
+        && cadcraft_engine::cmd::plotters::is_system_printer(&page.device)
+    {
+        ui.label("");
+        ui.horizontal(|ui| {
+            if ui.button(crate::tl!("Properties...")).on_hover_text(crate::tl!("The printer driver's settings for this session's prints")).clicked() {
+                let msg = match sp.properties(&page.device) {
+                    Ok(true) => crate::tl!("Printer settings kept for this session.").to_string(),
+                    Ok(false) => String::new(),
+                    Err(e) => e,
+                };
+                set_temp(ui.ctx(), "printer_props_msg", msg);
+            }
+            if let Some(m) = temp::<String>(ui.ctx(), "printer_props_msg").filter(|m| !m.is_empty()) {
+                ui.label(RichText::new(m).small());
+            }
+        });
+        ui.end_row();
+    }
     // The device's papers, else the standard sizes.
     let device = choices.devices.iter().find(|dv| dv.name.eq_ignore_ascii_case(&page.device));
     ui.label("Paper size");
@@ -823,15 +844,26 @@ fn page_rows(
     }
     ui.end_row();
     ui.label("Plot style table");
-    craft_ui::ComboBox::from_id_salt(salt.with("styles")).selected_text(style_label(page)).width(190.0).show_ui(ui, |ui| {
-        if ui.selectable_label(style_label(page) == "None", "None").clicked() && style_label(page) != "None" {
-            change = Some(("plotStyleTable", json!("None")));
-        }
-        for name in &choices.styles {
-            let on = name.eq_ignore_ascii_case(&page.plot_style_table);
-            if ui.selectable_label(on, name).clicked() && !on {
-                change = Some(("plotStyleTable", json!(name)));
+    ui.horizontal(|ui| {
+        craft_ui::ComboBox::from_id_salt(salt.with("styles")).selected_text(style_label(page)).width(190.0).show_ui(ui, |ui| {
+            if ui.selectable_label(style_label(page) == "None", "None").clicked() && style_label(page) != "None" {
+                change = Some(("plotStyleTable", json!("None")));
             }
+            for name in &choices.styles {
+                let on = name.eq_ignore_ascii_case(&page.plot_style_table);
+                if ui.selectable_label(on, name).clicked() && !on {
+                    change = Some(("plotStyleTable", json!(name)));
+                }
+            }
+            ui.separator();
+            if ui.selectable_label(false, crate::tl!("New...")).clicked() {
+                crate::plotstyle_editor::request_new(ui.ctx(), cadcraft_doc::PlotStyleKind::ColorDependent);
+            }
+        });
+        // AutoCAD's Edit button: the Plot Style Table Editor for the chosen table.
+        let has = style_label(page) != "None";
+        if ui.add_enabled(has, egui::Button::new(crate::tl!("Edit..."))).on_hover_text(crate::tl!("Plot Style Table Editor")).clicked() {
+            crate::plotstyle_editor::request(ui.ctx(), &page.plot_style_table);
         }
     });
     ui.end_row();
@@ -919,6 +951,10 @@ struct PlotState {
     /// Model-space placement; stays outside PageSetup so layouts keep their existing behavior.
     center: bool,
     offset_mm: [f64; 2],
+    /// Number of copies a system printer makes.
+    copies: u32,
+    /// Plot to file: a system printer's sheet goes to a file instead of the printer.
+    to_file: bool,
 }
 
 /// The page setup a plot of `target` starts from: the layout's, or model-space defaults (fitted
@@ -967,6 +1003,9 @@ fn plot_params(st: &PlotState, preview_dpi: Option<f64>) -> Value {
             None if device => {
                 o.insert("device".into(), json!(page.device));
                 o.insert("paper".into(), json!(page.paper));
+                if cadcraft_engine::cmd::plotters::is_system_printer(&page.device) && !st.to_file {
+                    o.insert("copies".into(), json!(st.copies.clamp(1, 999)));
+                }
             }
             None if cadcraft_render::paper_size(&page.paper).is_some() => {
                 o.insert("device".into(), json!("None"));
@@ -1027,6 +1066,8 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
             window: [ext.min.x, ext.min.y, ext.max.x, ext.max.y],
             center: true,
             offset_mm: [0.0, 0.0],
+            copies: 1,
+            to_file: false,
         }
     });
     let model = st.target == "Model";
@@ -1086,6 +1127,17 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
             });
             sheet_sketch(ui, &st.page, &t);
         });
+        // A Windows printer prints copies; Plot to file writes the sheet as an image instead.
+        if cadcraft_engine::cmd::plotters::is_system_printer(&st.page.device) {
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.checkbox(&mut st.to_file, crate::tl!("Plot to file"));
+                ui.add_enabled_ui(!st.to_file, |ui| {
+                    let l = ui.label(crate::tl!("Number of copies"));
+                    ui.add(egui::DragValue::new(&mut st.copies).range(1..=999)).labelled_by(l.id);
+                });
+            });
+        }
         ui.separator();
         ui.horizontal(|ui| {
             if !model && ui.button("Apply to Layout").on_hover_text("Save these settings in the layout's page setup").clicked() {
@@ -1135,7 +1187,10 @@ fn plot(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) -> Action {
     if ok {
         let params = plot_params(&st, None);
         let target = st.target.clone();
-        if app.services.pick_save.is_some() {
+        let printing = cadcraft_engine::cmd::plotters::is_system_printer(&st.page.device) && !st.to_file;
+        if printing {
+            run_plot(app, params, &target);
+        } else if app.services.pick_save.is_some() {
             let title = app.session.state().map(|s| s.title.clone()).unwrap_or_default();
             let stem = std::path::Path::new(&title).file_stem().map(|s| s.to_string_lossy().to_string()).filter(|s| !s.is_empty());
             let suggested = format!("{}-{}.{ext}", stem.unwrap_or_else(|| "Drawing".into()), st.target);
@@ -1162,7 +1217,17 @@ fn run_plot(app: &mut CadApp, params: Value, target: &str) {
     }
     match app.run("plot", params) {
         Ok(r) => {
+            let printer = r.get("printer").and_then(Value::as_str);
             let msg = match r.get("path").and_then(Value::as_str) {
+                _ if r.get("printed").and_then(Value::as_bool) == Some(true) => {
+                    let copies = r.get("copies").and_then(Value::as_u64).unwrap_or(1);
+                    let warn = r["jobs"]
+                        .as_array()
+                        .and_then(|j| j.iter().find_map(|x| x.get("warning").and_then(Value::as_str)))
+                        .map(|w| format!(" ({w})"))
+                        .unwrap_or_default();
+                    format!("Sent {target} to {} ({copies} {}){warn}", printer.unwrap_or("the printer"), if copies == 1 { "copy" } else { "copies" })
+                }
                 Some(path) => format!("Plotted {target} to {path}"),
                 None => format!("Plotted {target} ({} bytes of PDF; there is no file dialog here)", r["bytes"]),
             };
@@ -1272,6 +1337,8 @@ mod plot_dialog_tests {
             window: [0.0, 0.0, 10.0, 10.0],
             center: true,
             offset_mm: [0.0, 0.0],
+            copies: 1,
+            to_file: false,
         }
     }
 

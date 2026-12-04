@@ -480,6 +480,11 @@ pub(super) fn run_hatchedit(s: &mut Session, p: &Value) -> Result<Value> {
         Some(_) => return Err(bad("hatchedit", "`boundary` is an array of object handles")),
     };
     let associate = bool_or(p, "associate", false);
+    // ByLayer, ByBlock or 0-90 % (as Properties and the Hatch Edit dialog set it).
+    let transparency = match p.get("transparency") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(crate::cmd::parse_transparency(v).ok_or_else(|| bad("hatchedit", "`transparency` is \"ByLayer\", \"ByBlock\" or 0 to 90"))?),
+    };
     let mut created = Vec::new();
     let mut notes = Vec::new();
     let mut budget = MAX_LOOPS;
@@ -530,7 +535,12 @@ pub(super) fn run_hatchedit(s: &mut Session, p: &Value) -> Result<Value> {
             }
             created.extend(new);
         }
-        s.doc_mut()?.modify_entity(*handle, |e| e.kind = EntityKind::Hatch(h))?;
+        s.doc_mut()?.modify_entity(*handle, |e| {
+            e.kind = EntityKind::Hatch(h);
+            if let Some(t) = transparency {
+                e.common.transparency = t;
+            }
+        })?;
         if bool_or(p, "separate", false) {
             created.extend(separate(s, *handle)?);
         }

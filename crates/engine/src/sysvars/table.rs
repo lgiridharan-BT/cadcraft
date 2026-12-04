@@ -26,6 +26,9 @@ enum Kind {
     Name,
     /// Text set by its own command, not by SETVAR.
     ReadOnlyStr,
+    /// A transparency: "ByLayer", "ByBlock" or 0 to 90 (percent); with `current`, also
+    /// "use current" (HPTRANSPARENCY: new hatches take CETRANSPARENCY).
+    Transparency { current: bool },
 }
 
 /// A default that may depend on the drawing's units (MEASUREMENT 1 = metric).
@@ -49,6 +52,8 @@ const HEADER: &[(&str, Kind, Def)] = &[
     ("CIRCLERAD", Kind::Real { min: 0.0, strict: false }, Def::Real(0.0)),
     ("CMLJUST", Kind::Choice(&[0, 1, 2]), Def::Int(0)),
     ("CMLSCALE", Kind::AnyReal, Def::Units(1.0, 20.0)),
+    // Transparency of new objects: ByLayer, ByBlock or 0-90 %.
+    ("CETRANSPARENCY", Kind::Transparency { current: false }, Def::Str("ByLayer")),
     ("CPLOTSTYLE", Kind::ReadOnlyStr, Def::Str("ByLayer")),
     ("DIMASSOC", Kind::Choice(&[0, 1, 2]), Def::Int(2)),
     ("DONUTID", Kind::Real { min: 0.0, strict: false }, Def::Real(0.5)),
@@ -59,6 +64,8 @@ const HEADER: &[(&str, Kind, Def)] = &[
     ("HPDLGMODE", Kind::Choice(&[0, 1]), Def::Int(1)),
     ("HPNAME", Kind::Pattern, Def::Str("ANSI31")),
     ("HPSCALE", Kind::Real { min: 0.0, strict: true }, Def::Real(1.0)),
+    // Transparency of new hatches and fills: "use current" (CETRANSPARENCY), ByLayer, ByBlock or 0-90 %.
+    ("HPTRANSPARENCY", Kind::Transparency { current: true }, Def::Str("use current")),
     ("INSNAME", Kind::Name, Def::Str("")),
     // Percent that objects on locked layers fade on screen; 0 or negative: no fade.
     ("LAYLOCKFADECTL", Kind::Int(-90, 90), Def::Int(50)),
@@ -202,8 +209,30 @@ fn set_header(s: &mut Session, name: &str, kind: Kind, v: &Value, bad: impl Fn(S
             s.doc_mut()?.header.set_str(name, t);
         }
         Kind::ReadOnlyStr => return Err(EngineError::BadParams { cmd: "setvar".into(), msg: format!("{name} is read-only") }),
+        Kind::Transparency { current } => {
+            let t = transparency_setting(v, current)
+                .ok_or_else(|| bad(if current { "use current, ByLayer, ByBlock or 0 to 90".into() } else { "ByLayer, ByBlock or 0 to 90".into() }))?;
+            s.doc_mut()?.header.set_str(name, &t);
+        }
     }
     Ok(())
+}
+
+/// A transparency setting as stored in the header: "ByLayer", "ByBlock", "use current" (when
+/// `current` is allowed) or the percentage "0".."90"; None when `v` is none of these.
+pub(crate) fn transparency_setting(v: &Value, current: bool) -> Option<String> {
+    if let Some(t) = v.as_str().map(str::trim)
+        && current
+        && (t.eq_ignore_ascii_case("use current") || t.eq_ignore_ascii_case("usecurrent") || t == ".")
+    {
+        return Some("use current".into());
+    }
+    crate::cmd::parse_transparency(v).map(|t| t.name())
+}
+
+/// The transparency a stored setting names; None for "use current" (or a value a file got wrong).
+pub(crate) fn transparency_of(setting: &str) -> Option<cadcraft_doc::Transparency> {
+    crate::cmd::parse_transparency(&Value::String(setting.to_string()))
 }
 
 /// Add the table variables and the dimension variables of the current style to a `SETVAR ?` list.

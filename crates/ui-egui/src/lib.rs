@@ -66,6 +66,7 @@ pub mod opening;
 pub mod options;
 pub mod palettes;
 pub mod parametric;
+pub mod plotstyle_editor;
 pub mod plotstyles;
 pub mod quick;
 pub mod save_loss;

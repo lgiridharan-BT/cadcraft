@@ -1004,6 +1004,10 @@ pub fn shortcuts(app: &mut CadApp, ctx: &egui::Context) {
     if ctx.egui_wants_keyboard_input() {
         return;
     }
+    // BridgeTower GP: Ctrl+A over the Plot Style Table Editor selects its styles.
+    if crate::plotstyle_editor::wants_keys(ctx) {
+        return;
+    }
     // Cmd/Ctrl+C, X and V arrive as clipboard events, not key presses.
     let mut fire: Vec<String> = crate::clipboard::shortcut_commands(app, ctx).into_iter().map(str::to_string).collect();
     ctx.input_mut(|i| {

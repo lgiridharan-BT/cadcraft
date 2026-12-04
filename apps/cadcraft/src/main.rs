@@ -401,6 +401,8 @@ fn main() -> eframe::Result {
         single_instance::Claim::Alone => None,
     };
     install_io();
+    // BridgeTower GP: the installed Windows printers and plotters as Plot devices.
+    cadcraft_winprint::install();
     cadcraft_engine::settings_dir::set(vars.config_dir.clone());
     if let Some(dir) = &vars.config_dir {
         cadcraft_ui_egui::fault::install_report_hook(dir.join(cadcraft_ui_egui::fault::REPORT_DIR));

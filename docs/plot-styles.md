@@ -130,3 +130,65 @@ Binary `.ctb`/`.stb` files are not read. We haven't found a public specification
   is `ByLayer`. `ByBlock` isn't written, so it reads back as `ByLayer`.
 - Tables kept in the drawing travel in the `CADCRAFT_PLOTSTYLES` XRECORD (JSON) of the named
   object dictionary.
+
+## Plot Style Table Editor (BridgeTower GP)
+
+The editor works like AutoCAD's. Open it with **Edit...** beside the plot style table in the Plot
+dialog or Page Setup, with **Edit...** in the Plot Style Manager (STYLESMANAGER), or with **New...**
+in the plot style table list. It has three tabs:
+
+- **General**: the description, file information (style count, type, location), and "Apply global
+  scale factor to non-ISO linetypes" with its scale factor.
+- **Table View**: every style as a column, every property as a row (only the columns in view are
+  drawn).
+- **Form View**: the list of styles and the properties of the selection. Click picks one style,
+  Ctrl+click adds or removes one, Shift+click picks a range, Ctrl+A (pointer over the editor) or
+  **Select all** picks every style. A change applies to every selected style; a property the
+  selection doesn't share shows blank. Properties: Color (Use object color, Red, Yellow, Green,
+  Cyan, Blue, Magenta, Black, Select Color... with index and true colours), Dither, Grayscale, Pen #
+  and Virtual pen # (Automatic or a number), Screening, Linetype, Adaptive, Lineweight, Line end,
+  Line join and Fill style, and the description. **Edit Lineweights...** changes the lineweights the
+  table offers (mm or inches; styles using a changed value follow it). Named tables add and delete
+  styles here (`Normal` stays).
+
+Edits change a working copy. **Save & Close** stores the table in the drawing and in the Plot
+Styles folder in one undoable `stylesmanager {action: "put"}`. **Save As...** saves a copy under a
+new name and asks before replacing one. **Cancel** drops the edits.
+
+"Print everything black but leave green alone": Form View, Ctrl+A, Ctrl+click `Color_3`, Color =
+Black, Save & Close.
+
+Dither, pen numbers and adaptive linetype scaling are kept and saved for the device. CADCraft's
+PDF, PNG and SVG output and its printing draw exact colours and linetypes, so they don't change
+the result.
+
+### STYLESMANAGER for the editor
+
+- `set {name, colors: [1..255], style: {...}}` (colour-dependent) or `set {name, styles: [names],
+  style: {...}}` (named) changes several styles in one undoable edit; `style` takes `dither`,
+  `adaptive` (bool), `pen` (0 or `"automatic"`, 1-32) and `virtualPen` (0, 1-255) as well as the
+  fields above.
+- `set {name, applyGlobalScale?, globalScale?, lineweights?: [mm]}` sets the General tab and the
+  table's lineweights.
+- `put {table, name?, replace?: bool, folder?: bool}` stores a whole table (the extension follows
+  its kind; `replace: false` refuses a name in use; `folder: true` also writes it to the Plot
+  Styles folder).
+
+### The Plot Styles folder
+
+Like AutoCAD's Plot Styles folder, tables can live as files in `<settings>/plotstyles` (our JSON
+format, one file per table named as the table, such as `office.ctb`). Every drawing is offered them,
+after its own tables and before the built-in ones (a folder table shadows a built-in one of the same
+name). A table from the folder that a layout's page setup or a plot uses is copied into the drawing,
+so the drawing plots the same on another PC.
+
+## Hatch transparency (BridgeTower GP)
+
+- `HPTRANSPARENCY` ("use current", ByLayer, ByBlock or 0-90) is the transparency of new hatches
+  and gradients; "use current" takes `CETRANSPARENCY` (ByLayer, ByBlock or 0-90), the transparency
+  of new objects.
+- The Hatch and Gradient dialog has AutoCAD's Transparency list and slider (edit mode shows and
+  changes the hatch's own).
+- `hatch`/`gradient {transparency}`, `-HATCH` tRansparency, and `hatchedit {transparency}`.
+
+Plots draw transparency when the page setup's "Plot transparency" is on (see above).

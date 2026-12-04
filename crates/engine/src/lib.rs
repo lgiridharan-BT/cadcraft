@@ -297,7 +297,8 @@ impl Session {
         }
     }
 
-    /// Common properties for new objects (CLAYER, CECOLOR, CELTYPE, CELWEIGHT, CELTSCALE).
+    /// Common properties for new objects (CLAYER, CECOLOR, CELTYPE, CELWEIGHT, CELTSCALE,
+    /// CETRANSPARENCY).
     pub fn current_common(&self) -> Common {
         let Ok(d) = self.doc() else { return Common::default() };
         let h = &d.header;
@@ -308,6 +309,7 @@ impl Session {
             lineweight: cadcraft_doc::Lineweight::from_dxf(h.i64("CELWEIGHT", -1) as i16),
             ltscale: h.f64("CELTSCALE", 1.0),
             plot_style: h.str("CPLOTSTYLE", "ByLayer"),
+            transparency: crate::sysvars::transparency_of(&h.str("CETRANSPARENCY", "ByLayer")).unwrap_or_default(),
             ..Common::default()
         }
     }

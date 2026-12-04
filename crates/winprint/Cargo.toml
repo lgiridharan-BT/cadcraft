@@ -1,0 +1,29 @@
+# Added by BridgeTower GP, December 2026: Windows system printing. See BRIDGETOWER-CHANGES.md.
+[package]
+name = "cadcraft-winprint"
+description = "CADCraft printing to the installed Windows printers and plotters (GDI)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Not `workspace = true`: the workspace forbids unsafe code, and the Win32 printing calls are
+# unsafe FFI. They are kept in `src/win.rs` only, each with a SAFETY note; everything else here
+# is checked by the same rules (`deny`, allowed in that one module).
+[lints.rust]
+unsafe_code = "deny"
+
+[dependencies]
+cadcraft-engine = { workspace = true }
+cadcraft-io = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+# The same `windows` crate the app already uses (Cargo.lock), with the printing APIs: no new crate.
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+    "Win32_Storage_Xps",
+    "Win32_UI_Input_KeyboardAndMouse",
+] }
