@@ -1,3 +1,5 @@
+// Modified by BridgeTower GP, December 2026 (GROUPDISPLAYMODE: a group's single grip). See BRIDGETOWER-CHANGES.md.
+// Original: https://github.com/storytold/cadcraft
 //! Hot grips: what happens once a grip is clicked. AutoCAD's grip modes STRETCH, MOVE, ROTATE,
 //! SCALE and MIRROR (Space/Enter cycles them) with their options: Base point (pick another base),
 //! Copy (keep editing copies until Enter or eXit), Undo (take back the last copy), Reference
@@ -52,6 +54,9 @@ pub(crate) struct GripEdit {
     ask: Ask,
     /// The drawing before each edit made in Copy mode (Undo).
     undo: Vec<Arc<Drawing>>,
+    /// BridgeTower GP: the members of the group whose single grip is being edited
+    /// (GROUPDISPLAYMODE); STRETCH then moves them.
+    group: Vec<Handle>,
 }
 
 /// The `GRIP` command's machine: select grips, then edit them.
@@ -88,6 +93,7 @@ impl GripEdit {
             copy: false,
             ask: Ask::Mode,
             undo: Vec::new(),
+            group: Vec::new(),
         };
         for h in hot {
             g.add_hot(s, h)?;
@@ -176,6 +182,9 @@ impl GripEdit {
 
     /// The multifunctional options of the hot grip (one hot grip, in STRETCH mode).
     fn actions(&self, s: &Session) -> Vec<GripAction> {
+        if !self.group.is_empty() {
+            return Vec::new();
+        }
         match self.hot.as_slice() {
             [(h, i)] if self.mode == GripMode::Stretch => {
                 s.doc().ok().and_then(|d| d.entity(*h)).map(|e| grip_actions(&e.kind, *i)).unwrap_or_default()
@@ -224,6 +233,10 @@ impl GripEdit {
     fn edit(&mut self, s: &mut Session, to: Vec2, m: Option<Mat3>) -> Result<Step> {
         let before = s.state()?.doc.clone();
         let changed = match (self.mode, m) {
+            // A group's grip moves the group.
+            (GripMode::Stretch, _) if !self.group.is_empty() => {
+                !transform_entities(s, &self.group, &Mat3::translate(to - self.base), self.copy)?.is_empty()
+            }
             (GripMode::Stretch, _) => !stretch_grips(s, &self.hot, &self.targets, to - self.base, self.copy)?.is_empty(),
             (_, Some(m)) => !transform_entities(s, &self.targets, &m, self.copy)?.is_empty(),
             (_, None) => return Err(other("Invalid point.")),
@@ -458,21 +471,24 @@ impl Interactive for GripEdit {
             Ask::Base | Ask::RefFirst => return Vec::new(),
         };
         let Ok(d) = s.doc() else { return Vec::new() };
-        let mut out: Vec<EntityKind> = if self.mode == GripMode::Stretch {
+        let moved = |hs: &[Handle], m: &Mat3| -> Vec<EntityKind> {
+            hs.iter()
+                .take(500)
+                .filter_map(|h| d.entity(*h))
+                .map(|e| {
+                    let mut k = e.kind.clone();
+                    k.transform(m);
+                    k
+                })
+                .collect()
+        };
+        let mut out: Vec<EntityKind> = if self.mode == GripMode::Stretch && !self.group.is_empty() {
+            moved(&self.group, &Mat3::translate(c - base))
+        } else if self.mode == GripMode::Stretch {
             super::gripcmds::stretched(s, &self.hot, &self.targets, c - base).into_iter().take(500).map(|(_, k)| k).collect()
         } else {
             match self.matrix(c) {
-                Some(m) => self
-                    .targets
-                    .iter()
-                    .take(500)
-                    .filter_map(|h| d.entity(*h))
-                    .map(|e| {
-                        let mut k = e.kind.clone();
-                        k.transform(&m);
-                        k
-                    })
-                    .collect(),
+                Some(m) => moved(&self.targets, &m),
                 None => Vec::new(),
             }
         };
@@ -498,6 +514,33 @@ impl Session {
         if g.hot.is_empty() {
             return Err(other("no grip"));
         }
+        let label = g.label();
+        let machine = crate::guard::Guarded::wrap(Box::new(g));
+        let st = self.state()?;
+        let (before, selection_before) = (st.doc.clone(), st.selection.clone());
+        self.running = Some(Running { id: "grip".into(), machine, before, selection_before });
+        self.pending_window = None;
+        self.point_mods.clear();
+        self.echo(label);
+        Ok(())
+    }
+
+    /// BridgeTower GP: start editing the single grip of a selected group (GROUPDISPLAYMODE 1 or
+    /// 2) at `center`: STRETCH moves `members`, the other modes transform them with the rest of
+    /// the selection. Members the view being edited does not show are left out.
+    pub fn start_group_grip_edit(&mut self, members: &[Handle], center: Vec2) -> Result<()> {
+        if self.running.is_some() {
+            self.cancel();
+        }
+        let shown_members: Vec<Handle> = members.iter().copied().filter(|h| shown(self, *h)).collect();
+        if shown_members.is_empty() {
+            return Err(other("no grip"));
+        }
+        let mut g = GripEdit::new(self, Vec::new())?;
+        g.base = center;
+        g.targets = shown_members.clone();
+        g.targets.extend(self.selection().into_iter().filter(|x| !shown_members.contains(x) && shown(self, *x)));
+        g.group = shown_members;
         let label = g.label();
         let machine = crate::guard::Guarded::wrap(Box::new(g));
         let st = self.state()?;

@@ -1,3 +1,5 @@
+// Modified by BridgeTower GP, December 2026 (REFEDIT of xrefs writes back to their drawing). See BRIDGETOWER-CHANGES.md.
+// Original: https://github.com/storytold/cadcraft
 //! REFEDIT, REFSET and REFCLOSE: edit a block reference in place.
 //!
 //! REFEDIT hides the picked reference and puts the block's objects (all, or the ones named) into
@@ -11,8 +13,11 @@
 //! The state is [`Drawing::refedit`]: it travels with undo, is never written to a file (files
 //! are written from [`Drawing::committed`]) and ends with the drawing it belongs to.
 //!
-//! Not yet: external references (their source drawing would have to be written back), nested
-//! references picked at a depth, annotative scale contexts and attribute synchronisation.
+//! BridgeTower GP: an attached xref is edited in place too, and REFCLOSE Save writes the edits
+//! back into its drawing ([`super::refedit_xref`]).
+//!
+//! Not yet: nested references picked at a depth, annotative scale contexts and attribute
+//! synchronisation.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -44,7 +49,7 @@ pub(super) fn specs() -> Vec<CommandSpec> {
             .interactive(|_| Ok(Box::new(RefsetM::default()))),
         CommandSpec::new("refclose", "Save Reference Edits", run_refclose)
             .menu(&["Tools", "Xref and Block In-place Editing", "Save Reference Edits"])
-            .params("{option?: \"save\"|\"discard\" | save?: bool (default true)} → {block, saved, objects}")
+            .params("{option?: \"save\"|\"discard\" | save?: bool (default true), acceptLoss?: bool (an xref's drawing is written even when its file format would leave out content)} → {block, saved, objects, xref?: {file, written, kept, changed, erased, added}}")
             .enabled(editing)
             .interactive(|_| Ok(Box::new(RefcloseM))),
     ]
@@ -110,15 +115,8 @@ fn run_refedit(s: &mut Session, p: &Value) -> Result<Value> {
         _ => return Err(bad("refedit", "select a block reference")),
     };
     let blk = d.block(&ins.block).cloned().ok_or_else(|| bad("refedit", format!("block \"{}\" not found", ins.block)))?;
-    if blk.xref_path.is_some() {
-        return Err(bad(
-            "refedit",
-            format!(
-                "\"{}\" is an external reference: editing it in place would write its source drawing, which is not available yet. Open it with XOPEN, edit and save it, then reload.",
-                blk.name
-            ),
-        ));
-    }
+    // BridgeTower GP: an xref is edited in place too; REFCLOSE Save writes its drawing.
+    super::refedit_xref::check_editable(s, &blk)?;
     if blk.name.starts_with('*') || blk.array.is_some() {
         return Err(bad("refedit", format!("\"{}\" is generated geometry and can't be edited in place", blk.name)));
     }
@@ -268,23 +266,66 @@ fn run_refclose(s: &mut Session, p: &Value) -> Result<Value> {
         Some(o) => return Err(bad("refclose", format!("unknown option \"{o}\" (save or discard)"))),
         None => bool_or(p, "save", true),
     };
-    close(s, save)
+    close(s, save, bool_or(p, "acceptLoss", false))
 }
 
-fn close(s: &mut Session, save: bool) -> Result<Value> {
+/// The block objects whose working copies (or released versions) are still exactly as REFEDIT
+/// made them: the edit left them alone.
+fn untouched(d: &Drawing, r: &RefEdit, blk: &cadcraft_doc::Block) -> HashSet<Handle> {
+    let mut out = HashSet::new();
+    for e in blk.entities.iter() {
+        let same = match r.items.iter().find(|i| i.source == Some(e.handle)) {
+            Some(i) => d.entity(i.copy).is_some_and(|c| **c == to_host(&r.to_world, e, i.copy, false)),
+            None => !r.released.iter().any(|x| x.handle == e.handle),
+        };
+        if same {
+            out.insert(e.handle);
+        }
+    }
+    out
+}
+
+fn close(s: &mut Session, save: bool, accept_loss: bool) -> Result<Value> {
     let r = active(s, "refclose")?;
     // Work on a copy: the drawing changes only when everything went through.
     let mut nd: Drawing = s.doc()?.clone();
     let mut objects = 0;
+    let mut written = Value::Null;
     if save {
+        let original = nd.block(&r.block).cloned();
+        let xref = match &original {
+            Some(b) => super::refedit_xref::check_editable(s, b).map_err(|e| bad("refclose", e.to_string()))?,
+            None => None,
+        };
+        let same = original.as_ref().map(|b| untouched(&nd, &r, b)).unwrap_or_default();
         objects = commit_block(&mut nd, &r)?;
+        // An xref's drawing is written first: when that fails, nothing changes and the edit stays open.
+        if let (Some(file), Some(original)) = (xref, original)
+            && let Some(edited) = nd.block(&r.block).cloned()
+        {
+            written = super::refedit_xref::write_back(&nd, &r.block, &file, &original, &edited, &same, accept_loss)?;
+        }
     }
     nd.end_refedit_discard(&r);
     *s.doc_mut()? = nd;
     // The objects the edit managed were its own: OOPS doesn't bring them back after it.
     s.state_mut()?.erased.forget(|h| r.owns(h));
     s.set_selection(Vec::new());
-    Ok(json!({ "block": r.block, "saved": save, "objects": objects }))
+    let mut out = json!({ "block": r.block, "saved": save, "objects": objects });
+    if !written.is_null() {
+        if written["written"] == json!(true) {
+            s.echo(format!(
+                "Xref \"{}\" written to {}: {} changed, {} erased, {} added.",
+                r.block,
+                written["file"].as_str().unwrap_or_default(),
+                written["changed"],
+                written["erased"],
+                written["added"]
+            ));
+        }
+        out["xref"] = written;
+    }
+    Ok(out)
 }
 
 /// Replace the block's objects by the working set (and move the drawing objects added to it
@@ -463,7 +504,7 @@ impl Interactive for RefcloseM {
             Input::Enter => true,
             _ => return Ok(Step::Cancel),
         };
-        let r = close(s, save)?;
+        let r = close(s, save, false)?;
         s.echo(if save { "Reference changes saved." } else { "Reference changes discarded." });
         let _ = r;
         Ok(Step::Done)

@@ -26,6 +26,7 @@ mod description;
 mod dyngrip;
 mod extract;
 pub(crate) mod refedit;
+mod refedit_xref;
 mod wblock;
 mod xclip;
 
@@ -102,6 +103,7 @@ pub fn specs() -> Vec<CommandSpec> {
     .chain(attribs::attdisp_menu_specs())
     .chain(xref::specs())
     .chain(library::specs())
+    .chain(designcenter::specs())
     .chain(refedit::specs())
     .chain(xclip::specs())
     .chain(bedit::specs())
@@ -800,6 +802,7 @@ impl Interactive for WblockPickM {
     }
 }
 
+pub(crate) mod designcenter;
 mod insert_file;
 pub(crate) mod library;
 pub(crate) mod xref;

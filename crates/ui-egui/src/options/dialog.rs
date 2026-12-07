@@ -451,6 +451,23 @@ fn selection(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) 
                 changes.insert("GRIPOBJLIMIT".into(), json!(limit));
             }
         });
+        // BridgeTower GP: GROUPDISPLAYMODE (0 every member's grips, 1 one grip, 2 grip and box).
+        let mut single = st.groupdisplaymode >= 1;
+        let mut boxed = st.groupdisplaymode == 2;
+        let one = right.add_enabled(st.grips > 0, egui::Checkbox::new(&mut single, crate::tl!("Show single grip on groups"))).changed();
+        let two = right.add_enabled(st.grips > 0 && single, egui::Checkbox::new(&mut boxed, crate::tl!("Show bounding box on groups"))).changed();
+        if one || two {
+            changes.insert(
+                "GROUPDISPLAYMODE".into(),
+                json!(if !single {
+                    0
+                } else if boxed {
+                    2
+                } else {
+                    1
+                }),
+            );
+        }
         right.add_space(8.0);
         heading(right, crate::tl!("Preview"));
         right.label(crate::tl!("Selection preview"));

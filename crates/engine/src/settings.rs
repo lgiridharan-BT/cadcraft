@@ -135,6 +135,9 @@ pub struct Settings {
     pub trackpath: u8,
     /// BridgeTower GP: LASSOMODE (1: a press-drag that traces a shape selects with a lasso).
     pub lassomode: u8,
+    /// BridgeTower GP: GROUPDISPLAYMODE, how a selected group shows (0: every member's grips,
+    /// 1: one grip at the group's centre, 2: that grip and a bounding box).
+    pub groupdisplaymode: u8,
     /// BridgeTower GP: PEDITACCEPT (PEDIT turns a line or arc into a polyline without asking).
     pub peditaccept: bool,
     /// BridgeTower GP: COPYMODE 1 (COPY makes one copy, then ends).
@@ -222,6 +225,7 @@ impl Default for Settings {
             apbox: false,
             trackpath: 0,
             lassomode: 1,
+            groupdisplaymode: 2,
             peditaccept: false,
             copy_single: false,
             zoomwheel_reversed: false,

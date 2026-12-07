@@ -550,7 +550,7 @@ fn save_as(s: &mut Session, cmd: &str, path: &str, opts: &SaveAs) -> Result<usiz
 /// beside it, renamed over it), so a crash leaves either the old file or the new one, never a
 /// truncated one. Saving over a drawing first keeps the previous file as `<name>.bak` (ISAVEBAK,
 /// #540).
-fn store(path: &str, bytes: &[u8]) -> Result<()> {
+pub(crate) fn store(path: &str, bytes: &[u8]) -> Result<()> {
     #[cfg(not(target_arch = "wasm32"))]
     {
         crate::file_access::check_write(path).map_err(|e| bad("save", e))?;

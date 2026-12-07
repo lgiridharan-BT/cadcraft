@@ -18,6 +18,7 @@ pub const PROFILE_VARS: &[&str] = &[
     "APBOX",
     "TRACKPATH",
     "LASSOMODE",
+    "GROUPDISPLAYMODE",
     "PEDITACCEPT",
     "COPYMODE",
     "ZOOMWHEEL",

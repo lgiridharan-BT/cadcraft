@@ -51,6 +51,7 @@ pub mod xrefs;
 
 pub mod blocks_palette;
 
+pub mod designcenter;
 pub mod dyngrips;
 pub mod dyninput;
 pub mod gpu;
@@ -75,6 +76,7 @@ pub mod quick;
 pub mod save_loss;
 pub mod shortcut_menus;
 pub mod theme;
+pub mod toolpalettes;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod updates_ui;
 pub mod viewcube;
@@ -322,6 +324,8 @@ pub struct CadApp {
     pub spacemouse: spacemouse::State,
     /// Calculator data shared by its floating and docked views; durable fields live in prefs.
     pub(crate) quickcalc: palettes::quickcalc::State,
+    /// BridgeTower GP: the Tool Palettes (TOOLPALETTES), kept with the preferences.
+    pub tool_palettes: toolpalettes::ToolPalettes,
     pub cmd: cmdline::CmdLine,
     pub status: Option<(String, f64)>,
     /// Drawings being read on worker threads ([`opening`]).
@@ -420,6 +424,7 @@ impl CadApp {
             canvas: canvas::CanvasState::default(),
             spacemouse: spacemouse::State::default(),
             quickcalc: palettes::quickcalc::State::default(),
+            tool_palettes: toolpalettes::ToolPalettes::default(),
             cmd: cmdline::CmdLine::default(),
             status: None,
             opening: opening::Opening::default(),
@@ -736,6 +741,9 @@ impl CadApp {
         if !self.ui.shortcuts.is_empty() {
             prefs["shortcuts"] = json!(self.ui.shortcuts);
         }
+        if let Some(p) = self.tool_palettes.prefs() {
+            prefs["toolPalettes"] = p;
+        }
         prefs.to_string()
     }
 
@@ -774,6 +782,9 @@ impl CadApp {
         }
         if let Some(keys) = v.get("shortcuts").filter(|k| k.is_object()) {
             self.ui.shortcuts = keys::from_prefs(keys);
+        }
+        if let Some(p) = v.get("toolPalettes") {
+            self.tool_palettes.load_prefs(p);
         }
     }
 

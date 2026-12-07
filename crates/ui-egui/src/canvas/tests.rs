@@ -472,3 +472,30 @@ fn the_cycling_badge_follows_the_frozen_layers_under_a_resting_pointer() {
     app.session.execute("vplayer", &serde_json::json!({ "handles": [b], "thaw": ["Hidden"] })).unwrap();
     assert!(badge(&mut app, &ctx), "thawed in the viewport: two lines are under the cursor again");
 }
+
+/// BridgeTower GP: GROUPDISPLAYMODE. A selected group offers one grip at its centre and hides its
+/// members' grips; clicking that grip starts a grip edit that moves the group.
+#[test]
+fn a_selected_group_has_one_grip_that_moves_it() {
+    let mut app = CadApp::new(cadcraft_engine::Session::new(), crate::Services::default());
+    for y in [0, 20] {
+        app.run("line", serde_json::json!({ "points": [[0, y], [40, y]] })).unwrap();
+    }
+    let hs = app.session.doc().unwrap().model.handles();
+    app.run("group", serde_json::json!({ "name": "Pair", "handles": [hs[0].hex(), hs[1].hex()] })).unwrap();
+    app.session.set_selection(hs.clone());
+    let rect = Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0));
+    let xf = Xf { rect, center: Vec2::new(20.0, 10.0), scale: 4.0, twist: 0.0 };
+    let center = Some(xf.to_screen(Vec2::new(20.0, 10.0)));
+    assert_eq!(grip_at(&app, &xf, center), Some((hs[0], GROUP_GRIP)));
+    assert_eq!(grip_at(&app, &xf, Some(xf.to_screen(Vec2::new(0.0, 0.0)))), None, "the members' own grips are hidden");
+    click_grip(&mut app, (hs[0], GROUP_GRIP), false);
+    assert_eq!(app.session.running.as_ref().map(|r| r.id.as_str()), Some("grip"));
+    app.session.input(Input::Point(Vec2::new(25.0, 10.0))).unwrap();
+    let d = app.session.doc().unwrap();
+    assert_eq!(d.entity(hs[1]).unwrap().kind.grips()[0], Vec2::new(5.0, 20.0), "the group moved by (5, 0)");
+    // Mode 0: the members' grips again.
+    app.run("setvar", serde_json::json!({ "name": "GROUPDISPLAYMODE", "value": 0 })).unwrap();
+    app.session.set_selection(hs.clone());
+    assert_eq!(grip_at(&app, &xf, Some(xf.to_screen(Vec2::new(5.0, 0.0)))), Some((hs[0], 0)));
+}

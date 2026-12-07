@@ -1,4 +1,4 @@
-// Modified by BridgeTower GP, December 2026 (CLASSICGROUP, GROUPEDIT description and selectable). See BRIDGETOWER-CHANGES.md.
+// Modified by BridgeTower GP, December 2026 (CLASSICGROUP, GROUPEDIT description and selectable, GROUPDISPLAYMODE). See BRIDGETOWER-CHANGES.md.
 //! Groups: GROUP, UNGROUP, GROUPEDIT, the group listing, and the post-command pass that drops
 //! members which no longer exist (an erased member leaves its groups; an empty group goes away).
 //!
@@ -17,7 +17,10 @@ use super::{CommandSpec, bad, bool_or, str_param, targets};
 use crate::{Accept, Input, Interactive, Prompt, Result, Session, Step};
 
 mod dash;
+mod display;
 mod pick;
+
+pub use display::GroupShown;
 
 pub(crate) use pick::expand;
 

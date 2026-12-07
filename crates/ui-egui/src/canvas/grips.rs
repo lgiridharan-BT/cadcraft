@@ -1,8 +1,30 @@
 use super::{CadApp, Handle, Input, Pos2, Rect, Xf, vec2};
 
+/// BridgeTower GP: the grip index that stands for a selected group's single grip
+/// (GROUPDISPLAYMODE 1 or 2), on the group's first shown member.
+pub(super) const GROUP_GRIP: usize = usize::MAX;
+
+/// The selected groups shown as one, and the set of their members (whose own grips are hidden).
+pub(super) fn groups_shown(app: &CadApp) -> (Vec<cadcraft_engine::GroupShown>, std::collections::HashSet<Handle>) {
+    let groups = app.session.groups_shown();
+    let members = groups.iter().flat_map(|g| g.members.iter().copied()).collect();
+    (groups, members)
+}
+
 /// A click on grip `g` (idle): Shift+click makes it hot or cold again; a plain click starts
 /// editing it, with the other hot grips when it is one of them.
 pub(super) fn click_grip(app: &mut CadApp, g: (Handle, usize), shift: bool) {
+    // A group's single grip moves the group (the other hot grips go cold).
+    if g.1 == GROUP_GRIP {
+        let (groups, _) = groups_shown(app);
+        let Some(group) = groups.into_iter().find(|x| x.members.first() == Some(&g.0)) else { return };
+        app.canvas.hot_grips = vec![g];
+        if let Err(e) = app.session.start_group_grip_edit(&group.members, group.grip()) {
+            app.canvas.hot_grips.clear();
+            app.session.echo(e.to_string());
+        }
+        return;
+    }
     // A hot grip whose object was hidden since (a layer turned off, HIDEOBJECTS, a layer frozen
     // in the active viewport) is no longer painted, so it must not be stretched along with the
     // visible ones.
@@ -32,6 +54,9 @@ pub(super) fn click_grip(app: &mut CadApp, g: (Handle, usize), shift: bool) {
 
 /// The multifunctional options of grip `g` (Add Vertex, Lengthen…; empty: Stretch only).
 pub(super) fn grip_options(app: &CadApp, (h, i): (Handle, usize)) -> Vec<cadcraft_engine::grips::GripAction> {
+    if i == GROUP_GRIP {
+        return Vec::new();
+    }
     let Ok(st) = app.session.state() else { return Vec::new() };
     st.doc.entity(h).map(|e| cadcraft_engine::grips::grip_actions(&e.kind, i)).unwrap_or_default()
 }
@@ -88,7 +113,18 @@ pub(super) fn grip_at(app: &CadApp, xf: &Xf, hover: Option<Pos2>) -> Option<(Han
     if !app.session.shows_grips(sel.len()) {
         return None;
     }
+    let (groups, members) = groups_shown(app);
+    for g in &groups {
+        if Rect::from_center_size(xf.to_screen(g.grip()), vec2(gs * 2.0, gs * 2.0)).expand(3.0).contains(hp)
+            && let Some(first) = g.members.first()
+        {
+            return Some((*first, GROUP_GRIP));
+        }
+    }
     for h in sel.iter().take(200) {
+        if members.contains(h) {
+            continue;
+        }
         let e = st.doc.entity(*h)?;
         if !st.shows(e) || st.doc.layer(&e.common.layer).is_some_and(|l| l.locked) {
             continue;

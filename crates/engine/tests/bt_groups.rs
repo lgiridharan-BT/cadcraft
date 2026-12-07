@@ -41,3 +41,49 @@ fn copying_a_group_makes_an_unnamed_group() {
     s.execute("copy", &json!({ "handles": ["100"], "delta": [0, 5] })).unwrap();
     assert_eq!(s.doc().unwrap().groups.len(), 2, "part of a group: no new group");
 }
+
+/// GROUPDISPLAYMODE: a selectable group whose members are all selected shows as one, with its
+/// box; dragging its single grip moves the group only (one undo step); mode 0, a partial
+/// selection or an unselectable group shows nothing.
+#[test]
+fn a_selected_group_shows_one_grip_that_moves_it() {
+    use cadcraft_engine::Input;
+    use cadcraft_engine::doc::Handle;
+    use cadcraft_engine::geom::Vec2;
+    let mut s = Session::new();
+    s.execute("line", &json!({ "points": [[0, 0], [4, 0]] })).unwrap();
+    s.execute("line", &json!({ "points": [[0, 2], [4, 2]] })).unwrap();
+    s.execute("line", &json!({ "points": [[10, 10], [11, 10]] })).unwrap();
+    s.execute("group", &json!({ "name": "Door", "handles": ["100", "101"] })).unwrap();
+    let h = |x: &str| Handle(u64::from_str_radix(x, 16).unwrap());
+    s.set_selection(vec![h("100")]);
+    assert!(s.groups_shown().is_empty(), "part of the group selected");
+    s.set_selection(vec![h("100"), h("101"), h("102")]);
+    let shown = s.groups_shown();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].name, "Door");
+    assert_eq!(shown[0].members, vec![h("100"), h("101")]);
+    assert_eq!(shown[0].grip(), Vec2::new(2.0, 1.0), "the centre of the group's box");
+
+    // Its grip moves the group, not the other selected line.
+    s.start_group_grip_edit(&shown[0].members, shown[0].grip()).unwrap();
+    s.input(Input::Point(Vec2::new(7.0, 1.0))).unwrap();
+    assert!(s.current_prompt().is_none(), "the edit ended");
+    let d = s.doc().unwrap();
+    let ends = |x: &str| d.entity(h(x)).unwrap().kind.grips();
+    assert_eq!(ends("100")[0], Vec2::new(5.0, 0.0));
+    assert_eq!(ends("101")[0], Vec2::new(5.0, 2.0));
+    assert_eq!(ends("102")[0], Vec2::new(10.0, 10.0), "not a member: stays");
+    s.execute("u", &json!({})).unwrap();
+    assert_eq!(s.doc().unwrap().entity(h("100")).unwrap().kind.grips()[0], Vec2::new(0.0, 0.0), "one undo");
+
+    s.execute("setvar", &json!({ "name": "GROUPDISPLAYMODE", "value": 0 })).unwrap();
+    s.set_selection(vec![h("100"), h("101")]);
+    assert!(s.groups_shown().is_empty(), "mode 0: every member's grips");
+    assert!(s.execute("setvar", &json!({ "name": "GROUPDISPLAYMODE", "value": 3 })).is_err());
+    s.execute("setvar", &json!({ "name": "GROUPDISPLAYMODE", "value": 1 })).unwrap();
+    assert_eq!(s.groups_shown().len(), 1);
+    s.execute("groupedit", &json!({ "name": "Door", "selectable": false })).unwrap();
+    s.set_selection(vec![h("100"), h("101")]);
+    assert!(s.groups_shown().is_empty(), "an unselectable group shows its members' grips");
+}

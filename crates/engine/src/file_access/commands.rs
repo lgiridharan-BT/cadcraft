@@ -1,4 +1,4 @@
-// Modified by BridgeTower GP, November and December 2026: PDF import and attach, PLOTSTAMP, LAYTRANS (see BRIDGETOWER-CHANGES.md).
+// Modified by BridgeTower GP, November and December 2026: PDF import and attach, PLOTSTAMP, LAYTRANS, ADCENTER (see BRIDGETOWER-CHANGES.md).
 // Original: https://github.com/storytold/cadcraft
 //! Which commands automation may run while the automation roots are in force ([`super`]).
 //!
@@ -13,7 +13,13 @@ pub const FILES: &[&str] = &[
     "-plottermanager",
     "-wblock",
     "-xref",
+    // BridgeTower GP: DesignCenter reads the drawing it browses.
+    "adcenter",
+    "adcenter.add",
     "aliasedit",
+    // BridgeTower GP: REFEDIT of an xref finds its drawing; REFCLOSE Save writes it.
+    "refedit",
+    "refclose",
     "appload",
     "attach",
     "blocklibimport",
@@ -80,6 +86,8 @@ pub const NO_FILES: &[&str] = &[
     // BridgeTower GP: the plot stamp fields (a user setting); the Object Grouping dialog's listing.
     "plotstamp",
     "classicgroup",
+    // BridgeTower GP: the Tool Palettes (kept by the desktop app).
+    "toolpalettes",
     "ucs",
     "ucs.3point",
     "ucs.origin",
@@ -271,9 +279,7 @@ pub const NO_FILES: &[&str] = &[
     "attdisp.normal",
     "attdisp.on",
     "attdisp.off",
-    "refedit",
     "refset",
-    "refclose",
     "bedit",
     "bsave",
     "bsaveas",

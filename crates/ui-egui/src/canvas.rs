@@ -31,7 +31,7 @@ use draw::{dashed_polygon, dashed_rect, draw_drag_gpu, draw_highlight_gpu, draw_
 use dyn_boxes::dynamic_input;
 pub(crate) use dyn_boxes::length_units;
 use grid::draw_grid;
-use grips::{click_grip, grip_at, grip_menu, grip_options, grip_rect};
+use grips::{GROUP_GRIP, click_grip, grip_at, grip_menu, grip_options, grip_rect, groups_shown};
 use list::{OnlyList, PrimIndex, ensure_list, rebuilt_preview};
 #[cfg(test)]
 use list::{preview_options, prims_of};
@@ -1253,7 +1253,38 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
         && let Ok(st) = app.session.state()
     {
         let gs = app.session.settings.gripsize as f32;
+        // BridgeTower GP: GROUPDISPLAYMODE shows a selected group as one grip (and a box).
+        let (groups, members) = groups_shown(app);
+        for g in &groups {
+            if app.session.settings.groupdisplaymode == 2 {
+                let c = g.bounds.corners().map(|q| xf.to_screen(q));
+                let stroke = Stroke::new(1.0, t.grip);
+                for k in 0..4 {
+                    painter.extend(Shape::dashed_line(&[c[k], c[(k + 1) % 4]], stroke, 6.0, 4.0));
+                }
+            }
+            let sp = xf.to_screen(g.grip());
+            if rect.contains(sp)
+                && let Some(first) = g.members.first()
+            {
+                let r = Rect::from_center_size(sp, vec2(gs * 2.0, gs * 2.0));
+                let hot = app.canvas.hot_grips.contains(&(*first, GROUP_GRIP));
+                let warm = !hot && hover_pos.is_some_and(|hp| r.expand(2.0).contains(hp));
+                let fill = if hot {
+                    t.grip_hot
+                } else if warm {
+                    Color32::from_rgb(0xff, 0x7f, 0x9f)
+                } else {
+                    t.grip
+                };
+                painter.rect_filled(r, 0.0, fill);
+                painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgb(0x10, 0x30, 0x80)), egui::StrokeKind::Middle);
+            }
+        }
         for h in sel.iter().take(200) {
+            if members.contains(h) {
+                continue;
+            }
             if let Some(e) = st.doc.entity(*h)
                 && st.shows(e)
             {

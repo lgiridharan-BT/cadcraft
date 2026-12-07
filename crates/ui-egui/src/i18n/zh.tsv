@@ -487,6 +487,13 @@
 	OK	确定
 	Object	对象
 	Object Grouping...	对象编组...
+	DesignCenter	设计中心
+	DesignCenter Add	设计中心添加
+	Tool Palettes	工具选项板
+	Add to Drawing	添加到图形
+	Add to Tool Palette	添加到工具选项板
+	Show single grip on groups	在组上显示单个夹点
+	Show bounding box on groups	在组上显示边界框
 	Object Snap	对象捕捉
 	Object Snap (F3)	对象捕捉 (F3)
 	Object Snap On (F3)	开启对象捕捉 (F3)

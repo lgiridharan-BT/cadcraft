@@ -231,10 +231,24 @@ fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
     if s.doc()?.block(&name).is_some() {
         return Err(bad("blocklibimport", format!("block \"{name}\" is already in the drawing")));
     }
-    let mut src = (*cached_drawing(path)?).clone();
+    let src = cached_drawing(path)?;
+    if let Some(block) = block
+        && src.block(block).is_none()
+    {
+        return Err(bad("blocklibimport", format!("{path} has no block \"{block}\"")));
+    }
+    let name = import_from(s, &src, block, &name)?;
+    Ok(json!({ "name": name }))
+}
+
+/// Define block `name` from `src`: its block `block` (base point, objects, and what the block
+/// says about itself), or the whole drawing. Only the layers, linetypes, styles and blocks it
+/// needs come along. DesignCenter takes blocks this way too.
+pub(super) fn import_from(s: &mut Session, src: &Drawing, block: Option<&str>, name: &str) -> Result<String> {
+    let mut src = src.clone();
     let mut picked = None;
     if let Some(block) = block {
-        let b = src.block(block).cloned().ok_or_else(|| bad("blocklibimport", format!("{path} has no block \"{block}\"")))?;
+        let b = src.block(block).cloned().ok_or_else(|| bad("blocklibimport", format!("no block \"{block}\"")))?;
         // The block is a drawing of its own: its objects as model space and its base point as
         // $INSBASE, with the file's other blocks around it.
         src.model = b.entities.clone();
@@ -242,7 +256,7 @@ fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
         picked = Some(b);
     }
     // Only the layers, linetypes and styles the block needs come along, not the whole file's.
-    let name = define_from(s, &src, &name, true)?;
+    let name = define_from(s, &src, name, true)?;
     // The definition is a new one: what the block says about itself still comes along.
     if let Some(from) = picked
         && let Some(b) = s.doc_mut()?.blocks.get_mut(&name)
@@ -253,7 +267,7 @@ fn run_import(s: &mut Session, p: &Value) -> Result<Value> {
         b.units = from.units;
         b.explodable = from.explodable;
     }
-    Ok(json!({ "name": name }))
+    Ok(name)
 }
 
 /// Where the library list is kept.
