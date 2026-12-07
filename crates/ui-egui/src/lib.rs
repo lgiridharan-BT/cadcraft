@@ -326,6 +326,8 @@ pub struct CadApp {
     pub(crate) quickcalc: palettes::quickcalc::State,
     /// BridgeTower GP: the Tool Palettes (TOOLPALETTES), kept with the preferences.
     pub tool_palettes: toolpalettes::ToolPalettes,
+    /// BridgeTower GP: whether the DesignCenter palette (ADCENTER) is open.
+    pub designcenter_open: bool,
     pub cmd: cmdline::CmdLine,
     pub status: Option<(String, f64)>,
     /// Drawings being read on worker threads ([`opening`]).
@@ -425,6 +427,7 @@ impl CadApp {
             spacemouse: spacemouse::State::default(),
             quickcalc: palettes::quickcalc::State::default(),
             tool_palettes: toolpalettes::ToolPalettes::default(),
+            designcenter_open: false,
             cmd: cmdline::CmdLine::default(),
             status: None,
             opening: opening::Opening::default(),

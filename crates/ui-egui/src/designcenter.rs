@@ -14,16 +14,29 @@ use serde_json::{Value, json};
 use crate::theme::Tokens;
 use crate::{CadApp, Pick};
 
-/// The dialog's name in `app.ui.dialog`.
-pub const DIALOG: &str = "adcenter";
+/// The command that opens the window.
+pub const COMMAND: &str = "adcenter";
 
 /// Open the window for a typed or menu ADCENTER; `None` for another command or a JSON call.
+/// DesignCenter is a palette, as in AutoCAD: it stays open beside the dialogs.
 pub fn route(app: &mut CadApp, id: &str, params: &Value) -> Option<Result<Value, String>> {
-    if cadcraft_engine::cmd::resolve_alias(id) != DIALOG || !params.is_null() {
+    if cadcraft_engine::cmd::resolve_alias(id) != COMMAND || !params.is_null() {
         return None;
     }
-    app.ui.dialog = Some(DIALOG.into());
+    app.designcenter_open = true;
     Some(Ok(Value::Null))
+}
+
+/// Show DesignCenter while it is open.
+pub fn show(app: &mut CadApp, ctx: &egui::Context) {
+    if !app.designcenter_open {
+        return;
+    }
+    let mut open = true;
+    dialog(app, ctx, &mut open);
+    if !open {
+        app.designcenter_open = false;
+    }
 }
 
 /// One listed name: (name, already in this drawing, description).
@@ -131,8 +144,8 @@ fn add(app: &mut CadApp, st: &mut State, names: Vec<String>) -> bool {
     ok
 }
 
-/// Show DesignCenter.
-pub fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
+/// Draw the DesignCenter window; `open` turns false when it is closed.
+fn dialog(app: &mut CadApp, ctx: &egui::Context, open: &mut bool) {
     let mut st: State = ctx.data(|d| d.get_temp(state_id())).unwrap_or_default();
     let mut browse = false;
     let mut load_typed = false;

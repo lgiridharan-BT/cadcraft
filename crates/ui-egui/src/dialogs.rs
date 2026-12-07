@@ -15,6 +15,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
     crate::line_editor::show(app, ctx);
     crate::quick::quick_properties(app, ctx);
     crate::toolpalettes::show(app, ctx);
+    crate::designcenter::show(app, ctx);
     let Some(d) = app.ui.dialog.clone() else {
         crate::plotstyle_editor::show(app, ctx);
         crate::plotstamp_dlg::show(app, ctx);
@@ -42,7 +43,6 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         "stylesmanager" => crate::plotstyles::dialog(app, ctx, &mut open),
         crate::groupdlg::DIALOG => crate::groupdlg::dialog(app, ctx, &mut open),
         crate::laytransdlg::DIALOG => crate::laytransdlg::dialog(app, ctx, &mut open),
-        crate::designcenter::DIALOG => crate::designcenter::dialog(app, ctx, &mut open),
         o if o == "options" || o.starts_with("options:") => crate::options::dialog(app, ctx, o, &mut open),
         o if o.starts_with("textedit:") => crate::textdlg::dialog(app, ctx, o, &mut open),
         other => crate::managers::dialog(app, ctx, other, &mut open),

@@ -44,7 +44,8 @@ fn designcenter_browses_and_adds_content() {
     h.run_steps(3);
     h.state_mut().cmdline("adcenter");
     h.run_steps(3);
-    assert_eq!(h.state().ui.dialog.as_deref(), Some("adcenter"));
+    assert!(h.state().designcenter_open);
+    assert_eq!(h.state().ui.dialog, None, "a palette, not a dialog");
     h.get_by_label("Open a drawing to see its content.");
     let ctx = h.ctx.clone();
     cadcraft_ui_egui::designcenter::load(h.state_mut(), &ctx, &lib_path.to_string_lossy());
@@ -67,5 +68,18 @@ fn designcenter_browses_and_adds_content() {
     click(&mut h, "Insert");
     assert!(h.state().session.doc().unwrap().block("DOOR").is_some());
     assert!(h.state().session.current_prompt().is_some_and(|p| p.accept.point), "INSERT waits for the insertion point");
+    h.state_mut().session.cancel();
+
+    // Another dialog opens beside it; DesignCenter stays, with what it loaded.
+    h.state_mut().cmdline("classicgroup");
+    h.run_steps(3);
+    assert_eq!(h.state().ui.dialog.as_deref(), Some("classicgroup"));
+    assert!(h.state().designcenter_open);
+    h.get_by_label("Object Grouping");
+    h.get(by().label_contains("library.dxf"));
+    // Typed again it stays open (it does not toggle shut).
+    h.state_mut().cmdline("dc");
+    h.run_steps(3);
+    assert!(h.state().designcenter_open);
     let _ = std::fs::remove_dir_all(&dir);
 }
