@@ -133,6 +133,14 @@ pub struct Settings {
     /// BridgeTower GP: TRACKPATH bits (1: tracking paths from the tracked point to the cursor
     /// rather than across the screen; 2: no polar tracking path).
     pub trackpath: u8,
+    /// BridgeTower GP: LASSOMODE (1: a press-drag that traces a shape selects with a lasso).
+    pub lassomode: u8,
+    /// BridgeTower GP: PEDITACCEPT (PEDIT turns a line or arc into a polyline without asking).
+    pub peditaccept: bool,
+    /// BridgeTower GP: COPYMODE 1 (COPY makes one copy, then ends).
+    pub copy_single: bool,
+    /// BridgeTower GP: ZOOMWHEEL 1 (rolling the wheel forward zooms out).
+    pub zoomwheel_reversed: bool,
     /// POLARADDANG: additional polar tracking angles (radians), used with POLARMODE bit 4.
     pub polaraddang: Vec<f64>,
     /// SNAPTYPE 1: snap mode (F9) snaps along tracking paths at POLARDIST steps (PolarSnap)
@@ -213,6 +221,10 @@ impl Default for Settings {
             autosnap_display: AUTOSNAP_DISPLAY,
             apbox: false,
             trackpath: 0,
+            lassomode: 1,
+            peditaccept: false,
+            copy_single: false,
+            zoomwheel_reversed: false,
             polaraddang: Vec::new(),
             polarsnap: false,
             polardist: 0.0,

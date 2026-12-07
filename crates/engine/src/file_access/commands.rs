@@ -1,4 +1,4 @@
-// Modified by BridgeTower GP, November and December 2026: PDF import and attach, PLOTSTAMP (see BRIDGETOWER-CHANGES.md).
+// Modified by BridgeTower GP, November and December 2026: PDF import and attach, PLOTSTAMP, LAYTRANS (see BRIDGETOWER-CHANGES.md).
 // Original: https://github.com/storytold/cadcraft
 //! Which commands automation may run while the automation roots are in force ([`super`]).
 //!
@@ -33,6 +33,9 @@ pub const FILES: &[&str] = &[
     "imageattach",
     "import",
     "insert",
+    // BridgeTower GP: the Layer Translator reads its standards drawing.
+    "laytrans",
+    "laytrans.layers",
     "layout",
     "layout.saveas",
     "linetype",
@@ -74,8 +77,9 @@ pub const REFUSED: &[(&str, &str)] = &[
 
 /// Commands that touch no file.
 pub const NO_FILES: &[&str] = &[
-    // BridgeTower GP: the plot stamp fields (a user setting).
+    // BridgeTower GP: the plot stamp fields (a user setting); the Object Grouping dialog's listing.
     "plotstamp",
+    "classicgroup",
     "ucs",
     "ucs.3point",
     "ucs.origin",

@@ -1,5 +1,7 @@
 mod animation_effects;
 mod block_description_palette;
+mod bt_lasso;
+mod bt_object_grouping;
 mod bt_paste_and_pickers;
 mod chrome_geometry;
 mod clipboard_between_drawings;

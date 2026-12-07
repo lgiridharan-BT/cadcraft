@@ -1,3 +1,4 @@
+// Modified by BridgeTower GP, December 2026 (PEDITACCEPT). See BRIDGETOWER-CHANGES.md.
 use super::{
     Accept, Chain, EntityKind, Handle, Input, Interactive, LwPolyline, MAX_GEN, PolyVertex, Prompt, Result, SelOutcome, SelectPhase, Session, Spline,
     Step, Value, Vec2, as_lwpoly, bad, bool_or, curves, f64_or, f64_req, json, line, number, other, pedit_vertex, point_req, set_kind, str_param,
@@ -368,6 +369,17 @@ impl PeditM {
     }
 }
 
+impl PeditM {
+    /// BridgeTower GP: PEDITACCEPT 1 answers "turn it into one?" (and Multiple's "Convert Lines
+    /// and Arcs?") with Yes, as AutoCAD does, instead of asking.
+    pub(super) fn accept_conversion(&mut self, s: &mut Session) -> Result<Step> {
+        if s.settings.peditaccept && matches!(self.phase, PPhase::Convert | PPhase::MConvert) {
+            return self.input(s, Input::Keyword("Yes".into()));
+        }
+        Ok(Step::Continue)
+    }
+}
+
 impl Interactive for PeditM {
     fn name(&self) -> &'static str {
         "PEDIT"
@@ -393,7 +405,7 @@ impl Interactive for PeditM {
                 _ => {}
             }
         }
-        Ok(Step::Continue)
+        self.accept_conversion(s)
     }
     fn prompt(&self, s: &Session) -> Prompt {
         match self.phase {
@@ -456,7 +468,7 @@ impl Interactive for PeditM {
                         }
                     }
                     s.set_selection(vec![h]);
-                    Ok(Step::Continue)
+                    self.accept_conversion(s)
                 }
                 Input::Keyword(k) if k.eq_ignore_ascii_case("multiple") || k.eq_ignore_ascii_case("m") => self.start_multi(s),
                 Input::Keyword(_) => Err(other("Invalid option keyword.")),

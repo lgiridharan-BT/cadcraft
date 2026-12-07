@@ -1,3 +1,4 @@
+// Modified by BridgeTower GP, December 2026 (PEDITACCEPT). See BRIDGETOWER-CHANGES.md.
 //! PEDIT Multiple: edit several polylines (and lines and arcs turned into polylines) at once, as
 //! AutoCAD does after `M` at "Select polyline". Join joins the selected objects with each other.
 
@@ -48,7 +49,7 @@ impl PeditM {
         }
         self.phase = if convert { PPhase::MConvert } else { PPhase::MMain };
         s.set_selection(self.multi.clone());
-        Ok(Step::Continue)
+        self.accept_conversion(s)
     }
 
     /// The prompt of a Multiple phase.

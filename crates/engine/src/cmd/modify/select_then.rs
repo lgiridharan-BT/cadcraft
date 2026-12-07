@@ -1,3 +1,4 @@
+// Modified by BridgeTower GP, December 2026 (COPYMODE and COPY's mOde option). See BRIDGETOWER-CHANGES.md.
 use super::break_join::join;
 use super::explode::explode;
 use super::transform::{at_elevation, erase, scale_entities, transform_entities};
@@ -533,11 +534,13 @@ impl Interactive for SelectThen {
 pub(super) struct DisplaceM {
     inner: SelectThen,
     displacement: bool,
+    /// BridgeTower GP: COPY's mOde option is asking Single or Multiple (COPYMODE).
+    asking_mode: bool,
 }
 
 impl DisplaceM {
     pub(super) fn new(op: Op) -> Self {
-        DisplaceM { inner: SelectThen::new(op), displacement: false }
+        DisplaceM { inner: SelectThen::new(op), displacement: false, asking_mode: false }
     }
     /// At "Specify base point": objects selected, no point yet.
     fn at_base(&self) -> bool {
@@ -550,13 +553,24 @@ impl Interactive for DisplaceM {
         self.inner.name()
     }
     fn begin(&mut self, s: &mut Session) -> Result<Step> {
+        if self.inner.op == Op::Copy {
+            s.echo(format!("Current settings:  Copy mode = {}", if s.settings.copy_single { "Single" } else { "Multiple" }));
+        }
         self.inner.begin(s)
     }
     fn prompt(&self, s: &Session) -> Prompt {
         if self.displacement {
             return Prompt::new("Specify displacement", Accept::POINT).default("0,0");
         }
+        if self.asking_mode {
+            let current = if s.settings.copy_single { "Single" } else { "Multiple" };
+            let kw_only = Accept { point: false, number: false, text: false, select: false, enter: true };
+            return Prompt::new("Enter a copy mode option", kw_only).kw(&["Single", "Multiple"]).default(current);
+        }
         if self.at_base() {
+            if self.inner.op == Op::Copy {
+                return Prompt::new("Specify base point", Accept::POINT).kw(&["Displacement", "mOde"]).default("Displacement");
+            }
             return Prompt::new("Specify base point", Accept::POINT).kw(&["Displacement"]).default("Displacement");
         }
         self.inner.prompt(s)
@@ -574,11 +588,32 @@ impl Interactive for DisplaceM {
             s.set_selection(Vec::new());
             return Ok(Step::Done);
         }
+        if self.asking_mode {
+            match &i {
+                Input::Keyword(k) if k.eq_ignore_ascii_case("Single") => s.settings.copy_single = true,
+                Input::Keyword(k) if k.eq_ignore_ascii_case("Multiple") => s.settings.copy_single = false,
+                Input::Enter => {}
+                _ => return Ok(Step::Continue),
+            }
+            self.asking_mode = false;
+            return Ok(Step::Continue);
+        }
+        if self.at_base() && self.inner.op == Op::Copy && matches!(&i, Input::Keyword(k) if k.eq_ignore_ascii_case("mOde")) {
+            self.asking_mode = true;
+            return Ok(Step::Continue);
+        }
         if self.at_base() && (matches!(&i, Input::Enter) || matches!(&i, Input::Keyword(k) if k == "Displacement")) {
             self.displacement = true;
             return Ok(Step::Continue);
         }
-        self.inner.input(s, i)
+        // COPYMODE 1: one copy, then the command ends.
+        let single_copy = self.inner.op == Op::Copy && s.settings.copy_single && !self.inner.pts.is_empty() && matches!(&i, Input::Point(_));
+        let step = self.inner.input(s, i)?;
+        if single_copy && matches!(step, Step::Continue) {
+            s.set_selection(Vec::new());
+            return Ok(Step::Done);
+        }
+        Ok(step)
     }
     fn preview(&self, s: &Session, c: Vec2) -> Vec<EntityKind> {
         if self.displacement {

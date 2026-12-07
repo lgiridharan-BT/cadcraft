@@ -633,6 +633,8 @@ impl Session {
             return 1.0;
         }
         let k = f64::from(self.settings.zoomfactor.clamp(3, 100)) / 60.0;
+        // BridgeTower GP: ZOOMWHEEL 1 reverses the wheel's direction.
+        let delta = if self.settings.zoomwheel_reversed { -delta } else { delta };
         (delta / 300.0 * k).clamp(-40.0, 40.0).exp()
     }
 }

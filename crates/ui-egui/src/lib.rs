@@ -55,10 +55,12 @@ pub mod dyngrips;
 pub mod dyninput;
 pub mod gpu;
 pub mod grip_dyn;
+pub mod groupdlg;
 pub mod i18n;
 pub mod icons;
 pub mod keys;
 pub mod layers;
+pub mod laytransdlg;
 pub mod managers;
 pub mod menus;
 pub mod modal;
@@ -275,8 +277,8 @@ pub enum Pick {
     Pdf(String),
     /// BridgeTower GP: a folder (Options ▸ Files and Plot and Publish), starting in the one given.
     Folder(String),
-    /// BridgeTower GP: a drawing template for QNEWTEMPLATE (Options ▸ Files), starting in the
-    /// folder given.
+    /// BridgeTower GP: a drawing template for QNEWTEMPLATE (Options ▸ Files), or a standards
+    /// drawing for the Layer Translator, starting in the folder given.
     Template(String),
 }
 

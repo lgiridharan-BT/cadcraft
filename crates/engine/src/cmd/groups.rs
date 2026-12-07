@@ -1,3 +1,4 @@
+// Modified by BridgeTower GP, December 2026 (CLASSICGROUP, GROUPEDIT description and selectable). See BRIDGETOWER-CHANGES.md.
 //! Groups: GROUP, UNGROUP, GROUPEDIT, the group listing, and the post-command pass that drops
 //! members which no longer exist (an erased member leaves its groups; an empty group goes away).
 //!
@@ -35,11 +36,14 @@ pub fn specs() -> Vec<CommandSpec> {
             .params("{name?: \"G1\" | \"G1,G2\" | [names]} | {handles?} (default the selection: every group holding one of the objects) → {ungrouped: [names]}")
             .interactive(|_| Ok(Box::new(UngroupM::default()))),
         CommandSpec::new("groupedit", "Group Edit", run_groupedit)
-            .params("{name, add?: [handles], remove?: [handles], rename?: new name} → {name, members}. Removing every member deletes the group.")
+            .params("{name, add?: [handles], remove?: [handles], rename?: new name, description?: text, selectable?: bool} → {name, members}. Removing every member deletes the group.")
             .interactive(|_| Ok(Box::new(GroupEditM::default()))),
         CommandSpec::new("groups.list", "List Groups", run_list)
             .params("{} → {groups: [{name, description, selectable, unnamed, members: [handles]}]}")
             .noundo(),
+        // BridgeTower GP: AutoCAD's Object Grouping dialog. The desktop app opens the dialog when
+        // it is typed or chosen from the menu; the JSON form lists the groups, as groups.list does.
+        CommandSpec::new("classicgroup", "Object Grouping...", run_list).menu(&["Tools", "Object Grouping..."]).params("{} → as groups.list").noundo(),
     ];
     v.extend(dash::specs());
     v.extend(pick::specs());
@@ -95,6 +99,41 @@ pub(crate) fn create(s: &mut Session, name: Option<&str>, description: &str, hs:
     };
     s.doc_mut()?.groups.push(Group { name: name.clone(), description: description.to_string(), selectable, members });
     Ok(name)
+}
+
+/// BridgeTower GP: after a copy (`copied`: each original and its copy), every group whose
+/// objects were all copied gets a copy of its own: an unnamed group of the copies, keeping its
+/// description and selectability, as AutoCAD does.
+pub(crate) fn copy_groups(s: &mut Session, copied: &[(Handle, Handle)]) -> Result<()> {
+    if copied.is_empty() {
+        return Ok(());
+    }
+    let map: std::collections::HashMap<Handle, Handle> = copied.iter().copied().collect();
+    let new: Vec<Group> = {
+        let d = s.doc()?;
+        let mut taken: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for g in &d.groups {
+            let members: Vec<Handle> = g.members.iter().copied().filter(|h| d.entity(*h).is_some()).collect();
+            if members.is_empty() || !members.iter().all(|h| map.contains_key(h)) || d.groups.len() + out.len() >= MAX_GROUPS {
+                continue;
+            }
+            let used: std::collections::HashSet<String> = d.groups.iter().map(|g| g.name.to_ascii_uppercase()).chain(taken.iter().cloned()).collect();
+            let name = (1..).map(|n| format!("*A{n}")).find(|n| !used.contains(n)).unwrap_or_default();
+            taken.push(name.clone());
+            out.push(Group {
+                name,
+                description: g.description.clone(),
+                selectable: g.selectable,
+                members: members.iter().filter_map(|h| map.get(h).copied()).collect(),
+            });
+        }
+        out
+    };
+    if !new.is_empty() {
+        s.doc_mut()?.groups.extend(new);
+    }
+    Ok(())
 }
 
 /// Remove the groups at `idx`; their objects stay. Returns the names removed.
@@ -277,6 +316,21 @@ fn run_groupedit(s: &mut Session, p: &Value) -> Result<Value> {
         return Err(bad("groupedit", format!("`add`: no object with handle {}", h.hex())));
     }
     let new_name = str_param(p, "rename");
+    // BridgeTower GP: the description and selectability, checked before anything changes.
+    let description = match p.get("description") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(
+            v.as_str()
+                .map(str::trim)
+                .filter(|t| t.chars().count() <= 512 && !t.chars().any(char::is_control))
+                .ok_or_else(|| bad("groupedit", "`description` must be one line of at most 512 characters"))?
+                .to_string(),
+        ),
+    };
+    let selectable = match p.get("selectable") {
+        None | Some(Value::Null) => None,
+        Some(v) => Some(v.as_bool().ok_or_else(|| bad("groupedit", "`selectable` must be true or false"))?),
+    };
     // Check the new name before changing anything.
     if let Some(n) = new_name {
         let n = n.trim();
@@ -291,6 +345,16 @@ fn run_groupedit(s: &mut Session, p: &Value) -> Result<Value> {
     }
     if let Some(n) = new_name {
         rename(s, i, n)?;
+    }
+    if (description.is_some() || selectable.is_some())
+        && let Some(g) = s.doc_mut()?.groups.get_mut(i)
+    {
+        if let Some(t) = description {
+            g.description = t;
+        }
+        if let Some(b) = selectable {
+            g.selectable = b;
+        }
     }
     let g = s.doc()?.groups.get(i).ok_or_else(|| bad("groupedit", "no such group"))?;
     Ok(json!({ "name": g.name, "members": g.members.len() }))

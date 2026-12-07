@@ -1,3 +1,4 @@
+// Modified by BridgeTower GP, December 2026 (PEDITACCEPT, COPYMODE, ZOOMWHEEL, PLINEWID, DELOBJ). See BRIDGETOWER-CHANGES.md.
 //! System variables the engine already keeps in the drawing header (or in [`crate::Settings`]) and
 //! reads with a default, described once in a table: their type, allowed values and default. GETVAR
 //! reports the default until a value is set, SETVAR checks the value against the table, and
@@ -56,6 +57,8 @@ const HEADER: &[(&str, Kind, Def)] = &[
     ("CETRANSPARENCY", Kind::Transparency { current: false }, Def::Str("ByLayer")),
     ("CPLOTSTYLE", Kind::ReadOnlyStr, Def::Str("ByLayer")),
     ("DIMASSOC", Kind::Choice(&[0, 1, 2]), Def::Int(2)),
+    // BridgeTower GP: REGION keeps its source objects at 0; other values replace them.
+    ("DELOBJ", Kind::Int(-3, 3), Def::Int(3)),
     ("DONUTID", Kind::Real { min: 0.0, strict: false }, Def::Real(0.5)),
     ("DONUTOD", Kind::Real { min: 0.0, strict: true }, Def::Real(1.0)),
     ("EDGEMODE", Kind::Choice(&[0, 1]), Def::Int(0)),
@@ -75,6 +78,8 @@ const HEADER: &[(&str, Kind, Def)] = &[
     ("OFFSETERASE", Kind::Choice(&[0, 1]), Def::Int(0)),
     ("OFFSETLAYER", Kind::Choice(&[0, 1]), Def::Int(0)),
     ("POLYSIDES", Kind::Int(3, 1024), Def::Int(4)),
+    // BridgeTower GP: the starting width of new polylines (PLINE's Width answers set it).
+    ("PLINEWID", Kind::Real { min: 0.0, strict: false }, Def::Real(0.0)),
     ("PROJMODE", Kind::Choice(&[0, 1, 2]), Def::Int(1)),
     ("REVCLOUDARCLEN", Kind::Real { min: 0.0, strict: true }, Def::Units(0.5, 15.0)),
     ("SPLINESEGS", Kind::Int(-32768, 32767), Def::Int(8)),
@@ -99,6 +104,10 @@ const SETTINGS: &[Toggle] = &[
     ("AUDITCTL", |s| s.auditctl, |s, v| s.auditctl = v),
     ("ATTREQ", |s| s.attreq, |s, v| s.attreq = v),
     ("TRANSPARENCYDISPLAY", |s| s.transparency_display, |s, v| s.transparency_display = v),
+    // BridgeTower GP: user settings kept in the profile, as AutoCAD keeps them in the registry.
+    ("PEDITACCEPT", |s| s.peditaccept, |s, v| s.peditaccept = v),
+    ("COPYMODE", |s| s.copy_single, |s, v| s.copy_single = v),
+    ("ZOOMWHEEL", |s| s.zoomwheel_reversed, |s, v| s.zoomwheel_reversed = v),
 ];
 
 fn header_var(name: &str) -> Option<&'static (&'static str, Kind, Def)> {

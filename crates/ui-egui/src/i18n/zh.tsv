@@ -382,6 +382,8 @@
 	Layer Tools	图层工具
 	Layer contains objects (double-click to make current)	图层包含对象（双击将其置为当前）
 	Layer is empty (double-click to make current)	图层为空（双击将其置为当前）
+	Layer Translator...	图层转换器...
+	Standard's Layers	标准图层
 	Layers	图层
 	Layers Palette	图层选项板
 	Layers displayed: {shown} of {total}.   Current layer: {layer}	显示的图层: {shown} / {total}。当前图层: {layer}
@@ -484,6 +486,7 @@
 	Not available yet	暂不可用
 	OK	确定
 	Object	对象
+	Object Grouping...	对象编组...
 	Object Snap	对象捕捉
 	Object Snap (F3)	对象捕捉 (F3)
 	Object Snap On (F3)	开启对象捕捉 (F3)

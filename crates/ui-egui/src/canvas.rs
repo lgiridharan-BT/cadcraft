@@ -204,6 +204,9 @@ pub struct CanvasState {
     hover_cycle: Option<(Pos2, Vec<Handle>, usize)>,
     /// What the cycling list and the Shift+Space highlight were made for (see [`CycleKey`]).
     cycle_key: Option<CycleKey>,
+    /// BridgeTower GP: the path (world points) a press that opened a selection window has traced:
+    /// a lasso when it encloses a shape ([`lasso::shape`]).
+    lasso: Vec<Vec2>,
 }
 
 /// The command, prompt, drawing (and its revision) and view that the objects under the cursor
@@ -775,6 +778,10 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
                 if press_takes(app, &xf, pos) {
                     let opened = press_at(app, &xf, ui.ctx(), pos, m);
                     app.canvas.press = Some(press::Press::new(pos, opened));
+                    app.canvas.lasso.clear();
+                    if opened {
+                        app.canvas.lasso.push(xf.to_world(pos));
+                    }
                 } else if !app.session.realtime_zoom_active() && !app.session.realtime_pan_active() {
                     // A grip with no command running: clicked when the button comes up. egui
                     // calls a press held longer than 0.8 s a drag, and a slow drawing's frames
@@ -785,6 +792,9 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
             press::Step::Move(pos) => {
                 if let Some(p) = &mut app.canvas.press {
                     p.moved(pos, now);
+                    if p.opened_window && app.session.pending_window.is_some() {
+                        lasso::trace(&mut app.canvas.lasso, &xf, pos);
+                    }
                 }
             }
             press::Step::Up(pos) => {
@@ -797,6 +807,22 @@ fn handle_presses(app: &mut CadApp, ui: &egui::Ui, context: &PressContext) -> bo
                         } else if let Some(g) = grip_at(app, &xf, Some(at)) {
                             click_grip(app, g, m.shift);
                         }
+                    }
+                    continue;
+                }
+                // BridgeTower GP: a drag that traced a shape is a lasso (LASSOMODE 1), also when it
+                // comes back near where it started (which would otherwise read as a click).
+                let path = std::mem::take(&mut app.canvas.lasso);
+                let lasso = if app.session.settings.pickdrag && p.opened_window && app.session.pending_window.is_some() {
+                    let mut path = path;
+                    lasso::trace(&mut path, &xf, pos);
+                    lasso::shape(&app.session, &xf, &path).map(|crossing| (path, crossing))
+                } else {
+                    None
+                };
+                if let Some((path, crossing)) = lasso {
+                    if let Err(e) = app.session.lasso_select(&path, crossing, mods.shift) {
+                        app.session.echo(e.to_string());
                     }
                     continue;
                 }
@@ -1280,8 +1306,10 @@ fn paint_canvas(frame: CanvasPaint<'_>) {
             draw_list(painter, &xf, &list, bg, false);
         }
     }
+    // BridgeTower GP: a press-drag tracing a lasso shows the lasso instead of the window.
+    let lasso_shown = app.canvas.press.is_some() && lasso::draw(&app.session, painter, &xf, &app.canvas.lasso, &t);
     // Pending selection window.
-    if let (Some(pw), Some(c)) = (app.session.pending_window, raw_world) {
+    if let (Some(pw), Some(c), false) = (app.session.pending_window, raw_world, lasso_shown) {
         // The world box it selects (turned in a twisted view).
         let corners = [pw.corner, Vec2::new(c.x, pw.corner.y), c, Vec2::new(pw.corner.x, c.y)].map(|q| xf.to_screen(q));
         let crossing = app.session.window_is_crossing(pw.corner, c);
@@ -1330,6 +1358,8 @@ pub(crate) mod tests;
 mod blockedit;
 /// The COMPARE overlay.
 mod compare;
+/// BridgeTower GP: lasso selection (LASSOMODE).
+mod lasso;
 
 /// Background rebuilds of the display list for a new view.
 mod images;

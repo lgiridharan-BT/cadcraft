@@ -1,4 +1,4 @@
-// Modified by BridgeTower GP, November 2026 (PDF import/attach, typed-command prompts, paste fixes).
+// Modified by BridgeTower GP, November and December 2026 (PDF import/attach, typed-command prompts, paste fixes, LAYTRANS).
 // See BRIDGETOWER-CHANGES.md. Original: https://github.com/storytold/cadcraft
 //! Layers: LAYER (programmatic sub-ids, -LAYER prompts), layer tools (LAYMCUR, LAYISO, LAYOFF, LAYFRZ…).
 
@@ -69,6 +69,12 @@ pub fn specs() -> Vec<CommandSpec> {
             .menu(&["Format", "Layer Tools", "Layer Merge"])
             .params("{from: [names], to} (the from layers' objects move to `to`, then the from layers are deleted)")
             .interactive(|_| Ok(Box::new(merge::LayerRemove::merge()))),
+        // BridgeTower GP: the Layer Translator. Typed or from the menu, the desktop app opens its
+        // dialog; these JSON forms do the work.
+        CommandSpec::new("laytrans", "Layer Translator...", translate::run_laytrans)
+            .menu(&["Format", "Layer Tools", "Layer Translator..."])
+            .params("{map: {\"OLD\": \"NEW\"} | [{from, to}], standard?: path of a DWG/DWT/DWS/DXF whose layers the targets take, purge?: true, forceColor?: false, forceLinetype?: false, blocks?: true} → {translated, created, updated, purged}"),
+        CommandSpec::new("laytrans.layers", "Standard's Layers", translate::run_layers).params("{standard: path} → {layers}").noundo(),
         CommandSpec::new("laydel", "Layer Delete", merge::run_laydel)
             .menu(&["Format", "Layer Tools", "Layer Delete"])
             .params("{names: [...]} (deletes the layers and every object on them)")
@@ -562,6 +568,7 @@ fn run_state_rename(s: &mut Session, p: &Value) -> Result<Value> {
 
 // LAYMRG and LAYDEL.
 mod merge;
+mod translate;
 
 #[cfg(test)]
 mod tests {

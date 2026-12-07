@@ -11,7 +11,7 @@ the same points and respond to the same keys. Work items: [gaps.md](gaps.md#uiux
 point filters, typed snap overrides), the common running snaps, polar/ortho, PolarSnap, object snap
 tracking, Dynamic Input (pointer boxes, grip dimensional input, DYNPROMPT), hot-grip options with
 several hot grips, shortcut menus and the palettes are real, and so are the Extension, Parallel and
-Apparent Intersection snaps (#379). Selection cycling landed (#1143). Missing: lasso selection, grip hover menus,
+Apparent Intersection snaps (#379). Selection cycling landed (#1143). Lasso selection landed in the BridgeTower fork (LASSOMODE). Missing: grip hover menus,
 multifunctional grips on dimensions and text, workspaces and the navigation bar. The 48% and the area
 percentages below are from 2026-10-11 and were not re-measured. Remaining: **≈ 110–170 Opus 5.5 hours**.
 
@@ -132,7 +132,7 @@ dimensions are edited).
 | Pick, implied window (left→right) and crossing (right→left) | yes | yes, coloured and dashed rectangles (`lib.rs:576-589`, `canvas.rs:823-836`), filled as SELECTIONAREA, WINDOWAREACOLOR, CROSSINGAREACOLOR and SELECTIONAREAOPACITY say (Visual Effect Settings) |
 | Keywords W, C, WP, CP, F, BOX, AU, SI, M, G (group), CL (class) | yes | yes except CLass: W, C, F, WP, CP (#226); BOX, AUto, SIngle, Multiple, Group, Add, Remove, Undo (#428); ALL, Last, Previous |
 | Press-drag selection windows (PICKDRAG) | yes | clicks or drag (2, default), or two clicks only (0); Options ▸ Selection ▸ Select using two clicks only, saved in the profile; drag-only mode (1) is unavailable |
-| Lasso | yes | **no** |
+| Lasso | yes | yes (BridgeTower fork: LASSOMODE; rightwards window, leftwards crossing) |
 | Selection cycling (SELECTIONCYCLING) | yes | yes (#1143): SELECTIONCYCLING 2 lists the objects under a click (type, layer; the row under the pointer highlights its object), 1 the badge; Shift+Space steps the highlight through them (#1145); no Ctrl+W |
 | Selection preview, hover highlight | yes | selected and hovered objects redrawn in the selection colour, fills half see-through (SELECTIONEFFECT 1; 0 dashed), selection effect color; HIGHLIGHT (not saved), SELECTIONPREVIEW, PREVIEWEFFECT, PREVIEWFILTER (Visual Effect Settings) |
 | PICKADD, PICKFIRST, PICKAUTO | yes | PICKADD (Shift), PICKFIRST |

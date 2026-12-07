@@ -238,6 +238,7 @@ fn filters(pick: &Pick) -> Vec<(&'static str, Vec<&'static str>)> {
         Pick::Template(_) => vec![
             (i18n::t("Drawing Template (DWT)"), vec!["dwt"]),
             (i18n::t("Drawings (DWG, DXF)"), vec!["dwg", "dxf"]),
+            (i18n::t("Standards (DWS)"), vec!["dws"]),
             (i18n::t("All files"), vec!["*"]),
         ],
     }

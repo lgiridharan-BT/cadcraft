@@ -546,6 +546,8 @@ fn run_boundary(s: &mut Session, p: &Value) -> Result<Value> {
 /// REGION: each closed object becomes a region bounded by it (and replaces it).
 fn run_region(s: &mut Session, p: &Value) -> Result<Value> {
     let hs = targets(s, p)?;
+    // BridgeTower GP: DELOBJ 0 keeps the source objects (the region is a new object beside them).
+    let keep = s.doc()?.header.i64("DELOBJ", 3) == 0;
     let mut n = 0;
     for h in hs {
         let vs = {
@@ -554,10 +556,20 @@ fn run_region(s: &mut Session, p: &Value) -> Result<Value> {
         };
         if let Some((vs, common)) = vs {
             let d = s.doc_mut()?;
-            d.modify_entity(h, |e| {
-                e.kind = EntityKind::Region(cadcraft_doc::Region::from_loop(vs));
+            if keep {
+                let Some(sp) = d.space_of(h) else { continue };
+                let nh = d.new_handle();
+                let mut e = cadcraft_doc::Entity::new(nh, EntityKind::Region(cadcraft_doc::Region::from_loop(vs)));
                 e.common = common;
-            })?;
+                if let Some(st) = d.space_mut(&sp) {
+                    st.push(e);
+                }
+            } else {
+                d.modify_entity(h, |e| {
+                    e.kind = EntityKind::Region(cadcraft_doc::Region::from_loop(vs));
+                    e.common = common;
+                })?;
+            }
             n += 1;
         }
     }

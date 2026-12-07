@@ -1,3 +1,4 @@
+// Modified by BridgeTower GP, December 2026 (PLINEWID). See BRIDGETOWER-CHANGES.md.
 use super::{
     Accept, EntityKind, Input, Interactive, Outcome, PlineAsk, PolyVertex, Prompt, Result, Session, Step, Value, Vec2, added, arc_to_bulge, bad,
     bool_or, bulge_to_arc, distinct_points, f64_or, json, line, lwpoly, number, point_value, points_param, size_param, snap,
@@ -268,6 +269,11 @@ impl Interactive for PlineM {
     }
     fn begin(&mut self, s: &mut Session) -> Result<Step> {
         self.elevation = current_elevation(s)?;
+        // BridgeTower GP: new polylines start at PLINEWID, as in AutoCAD.
+        let w = s.doc()?.header.f64("PLINEWID", 0.0);
+        if w.is_finite() && w > 0.0 {
+            (self.start_w, self.end_w) = (w, w);
+        }
         Ok(Step::Continue)
     }
     fn prompt(&self, s: &Session) -> Prompt {
@@ -316,6 +322,10 @@ impl Interactive for PlineM {
                 self.end_w = self.start_w;
             }
             self.asking_width = if self.asking_width == 1 { 2 } else { 0 };
+            // BridgeTower GP: the ending width becomes PLINEWID for the next polyline.
+            if self.asking_width == 0 {
+                s.doc_mut()?.header.set_f64("PLINEWID", self.end_w);
+            }
             return Ok(Step::Continue);
         }
         if let (Some(a), Some(st)) = (self.ask, self.verts.last().map(|v| v.p)) {

@@ -399,6 +399,15 @@ fn selection(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>) 
         {
             changes.insert("PICKDRAG".into(), json!(if two_clicks { 0 } else { 2 }));
         }
+        // BridgeTower GP: LASSOMODE.
+        let mut lasso = st.lassomode == 1;
+        if left
+            .add_enabled(st.pickdrag, egui::Checkbox::new(&mut lasso, crate::tl!("Allow press and drag for Lasso")))
+            .on_hover_text(crate::tl!("A drag that traces a shape selects with the shape: rightwards inside it, leftwards touching it."))
+            .changed()
+        {
+            changes.insert("LASSOMODE".into(), json!(u8::from(lasso)));
+        }
         if left.checkbox(&mut grouping, crate::tl!("Object grouping")).changed() {
             changes.insert("PICKSTYLE".into(), json!((st.pickstyle & !1) | u8::from(grouping)));
         }

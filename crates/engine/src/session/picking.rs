@@ -23,6 +23,37 @@ impl Session {
         (p - corner).rotate(twist).x < 0.0
     }
 
+    /// BridgeTower GP: close the open selection window as a lasso (LASSOMODE 1, a press-drag that
+    /// traced a shape): the objects inside `poly`, or touching it when `crossing` (a lasso dragged
+    /// leftwards), go to the command asking for objects, or into the selection (PICKADD and Shift as
+    /// for [`Self::idle_click`]). Nothing happens without an open window or with fewer than three
+    /// finite points.
+    pub fn lasso_select(&mut self, poly: &[Vec2], crossing: bool, shift: bool) -> Result<()> {
+        if poly.len() < 3 || poly.iter().any(|p| !p.is_finite()) {
+            return Ok(());
+        }
+        let Some(pw) = self.pending_window.take() else { return Ok(()) };
+        let space = self.space();
+        let hs = select::select_polygon_in(self.doc()?, &space, self.viewport_frozen(), poly, crossing);
+        let hs = cmd::groups::expand(self, hs);
+        if pw.during_command && self.running.is_some() {
+            return self.input(Input::Pick(hs));
+        }
+        let pickadd = self.settings.pickadd;
+        let mut sel = if pickadd || shift { self.stored_selection() } else { Vec::new() };
+        if shift && pickadd {
+            sel.retain(|h| !hs.contains(h));
+        } else {
+            for h in hs {
+                if !sel.contains(&h) {
+                    sel.push(h);
+                }
+            }
+        }
+        self.set_selection(sel);
+        Ok(())
+    }
+
     /// A click with no command running: pick/toggle objects or start a selection window.
     ///
     /// PICKADD on (the default): picks add to the selection and Shift removes. PICKADD off: each pick
