@@ -47,9 +47,9 @@ fn search_paths_plot_stamp_and_autosnap() {
     user_folders::set(Folder::PlotStyles, &styles_dir.to_string_lossy()).unwrap();
     let t = cadcraft_engine::doc::PlotStyleTable::color_dependent("shared.ctb", "Shared", |_| None);
     s.execute("stylesmanager", &json!({ "action": "put", "table": t, "folder": true })).unwrap();
-    assert!(styles_dir.join("shared.ctb").is_file());
-    assert_eq!(cadcraft_engine::cmd::plot_styles::folder::names(), vec!["shared.ctb".to_string()]);
-    assert_eq!(cadcraft_engine::cmd::plot_styles::folder::path(), Some(styles_dir.clone()));
+    assert!(styles_dir.join("shared.ctb.json").is_file());
+    assert!(cadcraft_engine::doc::plot_style_folder_table("shared.ctb").is_some());
+    assert_eq!(cadcraft_engine::cmd::plotstyle_folder::location(), Some(styles_dir.display().to_string()));
 
     // PLOTSTAMP: the fields the stamp prints.
     s.execute("line", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();

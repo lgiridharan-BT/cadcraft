@@ -141,7 +141,7 @@ fn set_state(ctx: &egui::Context, e: Option<Editor>) {
 fn source_of(d: &cadcraft_doc::Drawing, name: &str) -> String {
     if d.plot_style_tables.iter().any(|t| t.name.eq_ignore_ascii_case(name)) {
         crate::tl!("Stored in this drawing").to_string()
-    } else if cadcraft_engine::cmd::plot_styles::folder::names().iter().any(|n| n.eq_ignore_ascii_case(name)) {
+    } else if cadcraft_doc::plot_style_folder_table(name).is_some() {
         crate::tl!("Plot Styles folder").to_string()
     } else {
         crate::tl!("Built-in (saving keeps an edited copy)").to_string()
@@ -164,7 +164,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
             e.dirty = true;
             Some(e)
         } else {
-            cadcraft_engine::cmd::plot_styles::find(d, &req).map(|t| Editor::new(t, source_of(d, &req)))
+            cadcraft_doc::plot_style_table(d, &req).map(|t| Editor::new(t, source_of(d, &req)))
         };
         set_state(ctx, e);
     }
@@ -185,7 +185,7 @@ pub fn show(app: &mut CadApp, ctx: &egui::Context) {
         Outcome::Save { name, close: and_close } => {
             let mut table = e.table.clone();
             table.name = name.clone();
-            let folder = cadcraft_engine::cmd::plot_styles::folder::available();
+            let folder = cadcraft_engine::cmd::plotstyle_folder::location().is_some();
             let replace = name.eq_ignore_ascii_case(&e.opened) || e.save_as.as_ref().is_some_and(|s| s.1);
             match app.run("stylesmanager", json!({ "action": "put", "name": name, "table": table, "replace": replace, "folder": folder })) {
                 Ok(_) => {
@@ -501,7 +501,7 @@ fn choice<T: Copy + PartialEq>(
 ) -> Option<T> {
     let mut picked = None;
     let text = current.map(&name).unwrap_or_default();
-    let r = craft_ui::ComboBox::from_id_salt(salt).selected_text(text).truncate().width(width).show_ui(ui, |ui| {
+    let r = egui::ComboBox::from_id_salt(salt).selected_text(text).truncate().width(width).show_ui(ui, |ui| {
         for &v in all {
             if ui.selectable_label(current == Some(v), name(v)).clicked() && current != Some(v) {
                 picked = Some(v);
@@ -574,7 +574,7 @@ fn prop_ui(ui: &mut egui::Ui, e: &mut Editor, p: Prop, idx: &[usize], linetypes:
             ui.horizontal(|ui| {
                 swatch(ui, cur.flatten(), 14.0);
                 let text = cur.map(color_text).unwrap_or_default();
-                let r = craft_ui::ComboBox::from_id_salt(salt).selected_text(text).truncate().width(width - 22.0).show_ui(ui, |ui| {
+                let r = egui::ComboBox::from_id_salt(salt).selected_text(text).truncate().width(width - 22.0).show_ui(ui, |ui| {
                     if ui.selectable_label(cur == Some(None), crate::tl!("Use object color")).clicked() {
                         apply(t, idx, |s| s.color = None);
                         changed = true;
@@ -655,7 +655,7 @@ fn prop_ui(ui: &mut egui::Ui, e: &mut Editor, p: Prop, idx: &[usize], linetypes:
                 Some(Some(n)) => n.clone(),
             };
             let mut changed = false;
-            let r = craft_ui::ComboBox::from_id_salt(salt).selected_text(text).truncate().width(width).show_ui(ui, |ui| {
+            let r = egui::ComboBox::from_id_salt(salt).selected_text(text).truncate().width(width).show_ui(ui, |ui| {
                 if ui.selectable_label(cur == Some(None), crate::tl!("Use object linetype")).clicked() {
                     apply(t, idx, |s| s.linetype = None);
                     changed = true;
@@ -680,7 +680,7 @@ fn prop_ui(ui: &mut egui::Ui, e: &mut Editor, p: Prop, idx: &[usize], linetypes:
             };
             let weights = t.lineweights();
             let mut changed = false;
-            let r = craft_ui::ComboBox::from_id_salt(salt).selected_text(text).truncate().width(width).show_ui(ui, |ui| {
+            let r = egui::ComboBox::from_id_salt(salt).selected_text(text).truncate().width(width).show_ui(ui, |ui| {
                 if ui.selectable_label(cur == Some(None), crate::tl!("Use object lineweight")).clicked() {
                     apply(t, idx, |s| s.lineweight = None);
                     changed = true;
@@ -918,7 +918,7 @@ fn save_as_window(ctx: &egui::Context, e: &mut Editor) -> Option<Outcome> {
                 full = format!("{}{ext}", full.trim_end_matches(".ctb").trim_end_matches(".stb"));
             }
             ui.label(RichText::new(crate::tf!("Saves as {name}", name = full)).small());
-            let ok = cadcraft_engine::cmd::plot_styles::folder::valid_name(&full);
+            let ok = cadcraft_engine::cmd::plotstyle_folder::valid_table_name(&full);
             ui.horizontal(|ui| {
                 let label =
                     if confirmed || e.message.as_deref().is_some_and(|m| m.contains("Replace")) { crate::tl!("Replace") } else { crate::tl!("Save") };

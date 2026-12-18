@@ -70,7 +70,7 @@ fn folder_row(ui: &mut egui::Ui, f: Folder, caption: &str, changes: &mut Map<Str
 }
 
 /// Options ▸ Files.
-pub(super) fn paths(_app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>, browse: &mut Option<(Pick, &'static str)>) {
+pub(super) fn paths(app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, Value>, browse: &mut Option<(Pick, &'static str)>) {
     section(ui, crate::tl!("Printer Support File Path"));
     egui::Grid::new("options_paths_printer").num_columns(2).spacing(egui::vec2(12.0, 6.0)).show(ui, |ui| {
         folder_row(ui, Folder::PlotStyles, crate::tl!("Plot Style Table Search Path"), changes, browse);
@@ -105,7 +105,7 @@ pub(super) fn paths(_app: &CadApp, ui: &mut egui::Ui, changes: &mut Map<String, 
         ui.end_row();
 
         let label = ui.label(crate::tl!("Default template for QNEW"));
-        let template = cadcraft_engine::cmd::file::qnew_template();
+        let template = app.session.settings.qnewtemplate.clone();
         ui.horizontal(|ui| {
             if let Some(text) = path_field(ui, "QNEWTEMPLATE", &template, crate::tl!("(none)"), label.id) {
                 changes.insert("QNEWTEMPLATE".into(), json!(text));
@@ -142,7 +142,7 @@ pub(super) fn plot_and_publish(
         let system_default = crate::tl!("The Windows default printer");
         let shown = if chosen.is_empty() { system_default.to_string() } else { chosen.clone() };
         ui.add_enabled_ui(!use_last, |ui| {
-            craft_ui::ComboBox::from_id_salt("options_default_device").selected_text(shown).width(260.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("options_default_device").selected_text(shown).width(260.0).show_ui(ui, |ui| {
                 let mut entries = vec![(String::new(), system_default.to_string()), ("None".to_string(), "None".to_string())];
                 entries.extend(plotters::device_names().into_iter().map(|n| (n.clone(), n)));
                 for (value, label) in entries {

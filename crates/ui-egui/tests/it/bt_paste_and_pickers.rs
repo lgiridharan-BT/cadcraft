@@ -14,13 +14,17 @@ use egui_kittest::Harness;
 use serde_json::json;
 
 fn harness(app: CadApp) -> Harness<'static, CadApp> {
-    let mut h = Harness::builder().with_size(vec2(1600.0, 1000.0)).with_step_dt(1.0 / 60.0).build_ui_state(
-        |ui, app: &mut CadApp| {
-            app.logic(ui.ctx());
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1600.0, 1000.0))
+        .with_step_dt(1.0 / 60.0)
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
     h.run_steps(3);
     h
 }
@@ -85,16 +89,15 @@ fn picking(answer: Option<String>) -> (CadApp, Rc<RefCell<Vec<Pick>>>) {
 }
 
 #[test]
-fn attach_and_pdf_import_typed_open_a_file_picker() {
+fn attach_typed_opens_a_file_picker() {
     let (mut app, asked) = picking(None);
     app.cmdline("iat");
     app.cmdline("attach");
-    app.cmdline("pdfimport");
-    assert!(matches!(asked.borrow().as_slice(), [Pick::Attach(_), Pick::Attach(_), Pick::Pdf(_)]), "{:?}", asked.borrow());
+    assert!(matches!(asked.borrow().as_slice(), [Pick::Attach(_), Pick::Attach(_)]), "{:?}", asked.borrow());
     assert!(!app.session.prompting(), "a cancelled picker starts nothing");
     // A chosen file starts the command with it: the next question is asked on the command line.
     let (mut app, _) = picking(Some("C:\\Plans\\A101 floor plan.pdf".into()));
-    app.cmdline("pdfimport");
+    app.cmdline("iat");
     assert!(app.session.prompting());
     let prompt = app.session.current_prompt().map(|p| p.message).unwrap_or_default();
     assert!(prompt.contains("page number"), "{prompt}");

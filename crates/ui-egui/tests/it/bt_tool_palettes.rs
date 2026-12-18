@@ -14,13 +14,17 @@ use serde_json::json;
 
 fn harness() -> Harness<'static, CadApp> {
     let app = CadApp::new(Session::new(), Services::default());
-    let mut h = Harness::builder().with_size(vec2(1400.0, 1000.0)).with_accessibility_check(false).build_ui_state(
-        |ui, app: &mut CadApp| {
-            app.logic(&ui.ctx().clone());
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1400.0, 1000.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            app,
+        );
     h.run_steps(3);
     h
 }
@@ -44,7 +48,7 @@ fn tool_palettes_run_their_tools() {
     // A hatch tool sets HPNAME and asks for internal points.
     click(&mut h, "Hatches");
     click(&mut h, "▨  AR-SAND");
-    assert_eq!(h.state().session.running.as_ref().map(|r| r.id.as_str()), Some("hatch"));
+    assert_eq!(h.state().session.running.as_ref().map(|r| r.id.as_str()), Some("-hatch"));
     assert_eq!(h.state().session.doc().unwrap().header.str("HPNAME", ""), "AR-SAND");
     h.state_mut().session.cancel();
 

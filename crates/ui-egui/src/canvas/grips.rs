@@ -1,4 +1,88 @@
+// Modified by BridgeTower GP, December 2026 (a selected group's single grip moves the group). See BRIDGETOWER-CHANGES.md.
+use egui::{Color32, Stroke};
+
 use super::{CadApp, Handle, Input, Pos2, Rect, Xf, vec2};
+use crate::theme::Tokens;
+
+/// Grips on selected objects (when idle or editing grips), including GROUPDISPLAYMODE boxes.
+pub(super) fn draw_selection_grips(app: &mut CadApp, painter: &egui::Painter, xf: &Xf, rect: Rect, hover_pos: Option<Pos2>, t: Tokens) {
+    let sel = app.session.selection();
+    let grip_edit = app.session.running.as_ref().is_some_and(|r| r.id == "grip");
+    if (!grip_edit && (app.canvas.grip_editing || app.session.prompting())) || sel.is_empty() {
+        app.canvas.hot_grips.clear();
+    }
+    if !grip_edit {
+        app.canvas.dyn_hot = None;
+    }
+    app.canvas.grip_editing = grip_edit;
+    if !(!app.session.prompting() || grip_edit) || !app.session.shows_grips(sel.len()) {
+        return;
+    }
+    let Ok(st) = app.session.state() else { return };
+    let gs = app.session.settings.gripsize as f32;
+    // BridgeTower GP: GROUPDISPLAYMODE 1 and 2 show a selected group as one grip at its centre
+    // (mode 2 also boxes it), which can be clicked to move the group; its members' own grips are
+    // hidden, as in AutoCAD.
+    let (groups, grouped_members) = groups_shown(app);
+    for g in &groups {
+        if app.session.settings.groupdisplaymode == 2 {
+            let c = g.bounds.corners().map(|q| xf.to_screen(q));
+            let stroke = Stroke::new(1.0, t.grip);
+            for k in 0..4 {
+                painter.extend(egui::Shape::dashed_line(&[c[k], c[(k + 1) % 4]], stroke, 6.0, 4.0));
+            }
+        }
+        let sp = xf.to_screen(g.grip());
+        if rect.contains(sp)
+            && let Some(first) = g.members.first()
+        {
+            let r = Rect::from_center_size(sp, vec2(gs * 2.0, gs * 2.0));
+            let hot = app.canvas.hot_grips.contains(&(*first, GROUP_GRIP));
+            let warm = !hot && hover_pos.is_some_and(|hp| r.expand(2.0).contains(hp));
+            let fill = if hot {
+                t.grip_hot
+            } else if warm {
+                Color32::from_rgb(0xff, 0x7f, 0x9f)
+            } else {
+                t.grip
+            };
+            painter.rect_filled(r, 0.0, fill);
+            painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgb(0x10, 0x30, 0x80)), egui::StrokeKind::Middle);
+        }
+    }
+    for h in sel.iter().take(200) {
+        if grouped_members.contains(h) {
+            continue;
+        }
+        if let Some(e) = st.doc.entity(*h)
+            && st.shows(e)
+        {
+            let grips = cadcraft_engine::grips::shown_grips(&st.doc, e, st.anno_view());
+            let count = grips.len();
+            for (gi, g) in grips.into_iter().enumerate() {
+                let sp = xf.to_screen(g);
+                if rect.contains(sp) {
+                    let r = grip_rect(&e.kind, count, gi, sp, gs);
+                    let hot = app.canvas.hot_grips.contains(&(*h, gi));
+                    let warm = !hot && hover_pos.is_some_and(|hp| r.expand(2.0).contains(hp));
+                    painter.rect_filled(
+                        r,
+                        0.0,
+                        if hot {
+                            t.grip_hot
+                        } else if warm {
+                            Color32::from_rgb(0xff, 0x7f, 0x9f)
+                        } else {
+                            t.grip
+                        },
+                    );
+                    painter.rect_stroke(r, 0.0, Stroke::new(1.0, Color32::from_rgb(0x10, 0x30, 0x80)), egui::StrokeKind::Middle);
+                }
+            }
+        }
+    }
+    crate::dyngrips::draw(app, painter, xf, rect, hover_pos);
+}
 
 /// BridgeTower GP: the grip index that stands for a selected group's single grip
 /// (GROUPDISPLAYMODE 1 or 2), on the group's first shown member.
@@ -67,8 +151,8 @@ pub(super) fn grip_menu(app: &mut CadApp, resp: &egui::Response) {
     let Some(g) = app.canvas.grip_menu else { return };
     let options = grip_options(app, g);
     let mut chosen: Option<Option<cadcraft_engine::grips::GripAction>> = None;
-    let open = resp
-        .context_menu(|ui| {
+    let open = crate::context_menu::popup(resp)
+        .show(|ui| {
             let vertex = options.contains(&cadcraft_engine::grips::GripAction::RemoveVertex);
             if ui.button(crate::i18n::t(if vertex { "Stretch Vertex" } else { "Stretch" })).clicked() {
                 chosen = Some(None);
@@ -129,7 +213,7 @@ pub(super) fn grip_at(app: &CadApp, xf: &Xf, hover: Option<Pos2>) -> Option<(Han
         if !st.shows(e) || st.doc.layer(&e.common.layer).is_some_and(|l| l.locked) {
             continue;
         }
-        let grips = e.kind.grips();
+        let grips = cadcraft_engine::grips::shown_grips(&st.doc, e, st.anno_view());
         let count = grips.len();
         for (i, g) in grips.into_iter().enumerate() {
             let sp = xf.to_screen(g);

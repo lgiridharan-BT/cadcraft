@@ -22,13 +22,17 @@ fn harness() -> (Harness<'static, CadApp>, [Handle; 3]) {
     };
     let hs = [line([0.0, 0.0], [10.0, 0.0]), line([8.0, 8.0], [9.0, 9.0]), line([4.0, 4.0], [7.0, 7.0])];
     app.session.execute("view.set", &json!({ "center": [6, 4], "height": 30 })).unwrap();
-    let mut h = Harness::builder().with_size(vec2(1600.0, 1000.0)).with_accessibility_check(false).build_ui_state(
-        |ui, app: &mut CadApp| {
-            app.logic(ui.ctx());
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1600.0, 1000.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(ui.ctx());
+                app.ui(ui);
+            },
+            app,
+        );
     h.run_steps(3);
     (h, hs)
 }

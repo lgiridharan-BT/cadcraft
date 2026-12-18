@@ -78,8 +78,17 @@ pub fn check(path: &str) -> Result<String, String> {
 /// Choose the folder for `f` ("" for the default).
 pub fn set(f: Folder, path: &str) -> Result<(), String> {
     let p = check(path)?;
-    if let Ok(mut g) = CHOSEN.lock() {
-        g[f.index()] = p;
+    let changed = match CHOSEN.lock() {
+        Ok(mut g) => {
+            let changed = g[f.index()] != p;
+            g[f.index()] = p;
+            changed
+        }
+        Err(_) => false,
+    };
+    // Tables in a newly chosen plot style folder are offered at once.
+    if changed && f == Folder::PlotStyles {
+        crate::cmd::plotstyle_folder::reload();
     }
     Ok(())
 }

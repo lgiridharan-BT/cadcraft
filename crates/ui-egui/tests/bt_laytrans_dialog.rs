@@ -36,13 +36,17 @@ fn the_layer_translator_maps_and_translates() {
     app.session.execute("layer.new", &json!({ "name": "notes" })).unwrap();
     app.session.execute("line", &json!({ "points": [[0, 0], [5, 0]], "layer": "WALLS" })).ok();
     app.session.execute("change", &json!({ "handles": ["100"], "layer": "WALLS" })).ok();
-    let mut h = Harness::builder().with_size(vec2(1400.0, 1000.0)).with_accessibility_check(false).build_ui_state(
-        |ui, app: &mut CadApp| {
-            app.logic(&ui.ctx().clone());
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1400.0, 1000.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            app,
+        );
     h.run_steps(3);
     h.state_mut().cmdline("laytrans");
     h.run_steps(3);

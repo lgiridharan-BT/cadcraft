@@ -12,7 +12,7 @@
 //! |---|---|
 //! | `theme` | `"system"`, `"light"` or `"dark"` |
 //! | `animations` | `"system"`, `"on"` or `"off"`: dialog and menu fades and smoothed scrolling |
-//! | `interfaceLanguage` | `"auto"`, `"en"`, `"uk"`, `"pt-BR"`, `"de"`, `"es"`, `"cs"`, `"ru"`, `"fr"`, `"zh"`, `"it"`, `"ko"`, `"sv"`, `"ar"`, `"hu"`, `"tr"`, `"bs"`, `"vi"`, `"el"` or `"ka"` |
+//! | `interfaceLanguage` | `"auto"`, `"en"`, `"uk"`, `"pt-BR"`, `"de"`, `"es"`, `"cs"`, `"ru"`, `"fr"`, `"zh"`, `"it"`, `"ko"`, `"sv"`, `"ar"`, `"he"`, `"hu"`, `"tr"`, `"bs"`, `"vi"`, `"el"`, `"ka"`, `"ta"`, `"nl"`, `"pt-PT"` or `"fi"` |
 //! | `saveFormat` | `"dxf"` or `"dwg"`: the format Save As suggests for new drawings |
 //! | `saveVersion` | `"2000"` … `"2018"`: the version drawings with no file yet are saved in |
 //! | `SAVETIME` | minutes between automatic saves, 0–600 (0: off) |
@@ -23,6 +23,7 @@
 //! | `rightClickDefault`, `rightClickEdit` | with the time-sensitive right-click off, a right-click with no command running and nothing (`Default`) or something (`Edit`) selected: `"menu"` (the shortcut menu, default) or `"repeat"` (the last command) |
 //! | `rightClickCommand` | a right-click while a command runs, with the time-sensitive right-click off: `"menu"` (default), `"enter"`, or `"menuWithOptions"` (the menu when the prompt has options, else Enter) |
 //! | `systemCursor` | keep the system cursor visible over the drawing area |
+//! | `systemTitleBar` | where the desktop leaves the window frame to the app (GNOME on Wayland), keep the desktop's frame instead of the framework's title bar with the window buttons |
 //! | `historyLines` | command-line history lines, 0–12 |
 //! | `modelBackground`, `paperBackground` | `"#rrggbb"`, or `null` for the default |
 //! | `selectionColor` | the colour selected objects are highlighted in: `"#rrggbb"`, or `null` for the theme's |
@@ -165,6 +166,9 @@ pub struct UiOptions {
     pub right_click_command: CommandClick,
     /// The size of every menu, palette, dialog and the command line (1: the system's own).
     pub interface_scale: f32,
+    /// Look for a newer release when the app starts and offer to install it (desktop). Off,
+    /// only Help ▸ Check for Updates… looks.
+    pub check_updates_at_start: bool,
 }
 
 impl Default for UiOptions {
@@ -180,6 +184,7 @@ impl Default for UiOptions {
             right_click_edit: IdleClick::Menu,
             right_click_command: CommandClick::Menu,
             interface_scale: 1.0,
+            check_updates_at_start: true,
         }
     }
 }
@@ -236,6 +241,7 @@ struct UiChanges {
     language: Option<crate::i18n::Preference>,
     save_format: Option<crate::SaveFormat>,
     system_cursor: Option<bool>,
+    system_title_bar: Option<bool>,
     history_lines: Option<usize>,
     model_background: Option<Option<Color32>>,
     paper_background: Option<Option<Color32>>,
@@ -252,11 +258,11 @@ struct UiChanges {
     right_click_command: Option<CommandClick>,
     interface_scale: Option<f32>,
     font_alt: Option<String>,
-    qnew_template: Option<String>,
     font_folders: Option<Vec<String>>,
     folders: Vec<(cadcraft_engine::user_folders::Folder, String)>,
     default_output_device: Option<String>,
     use_last_plot_settings: Option<bool>,
+    check_updates_at_start: Option<bool>,
 }
 
 /// A one-line text setting of at most `max` characters.
@@ -288,6 +294,7 @@ fn parse_ui(key: &str, v: &Value, c: &mut UiChanges) -> Result<bool, String> {
         }
         "saveFormat" => c.save_format = Some(crate::SaveFormat::parse(text()?).ok_or("saveFormat must be dxf or dwg")?),
         "systemCursor" => c.system_cursor = Some(v.as_bool().ok_or("systemCursor must be true or false")?),
+        "systemTitleBar" => c.system_title_bar = Some(v.as_bool().ok_or("systemTitleBar must be true or false")?),
         "historyLines" => {
             let n = v.as_u64().filter(|n| *n <= crate::cmdline::MAX_LINES as u64).ok_or("historyLines must be a whole number from 0 to 12")?;
             c.history_lines = Some(n as usize);
@@ -319,6 +326,7 @@ fn parse_ui(key: &str, v: &Value, c: &mut UiChanges) -> Result<bool, String> {
         "rightClickCommand" => {
             c.right_click_command = Some(CommandClick::parse(text()?).ok_or("rightClickCommand must be menu, enter or menuWithOptions")?)
         }
+        "checkUpdatesAtStart" => c.check_updates_at_start = Some(v.as_bool().ok_or("checkUpdatesAtStart must be true or false")?),
         k if k.eq_ignore_ascii_case("SAVETIME") => {
             let max = cadcraft_engine::autosave::MAX_SAVETIME;
             let n = v
@@ -332,7 +340,6 @@ fn parse_ui(key: &str, v: &Value, c: &mut UiChanges) -> Result<bool, String> {
             c.savefilepath = Some(p.ok_or("SAVEFILEPATH must be a folder path")?.to_string());
         }
         k if k.eq_ignore_ascii_case("FONTALT") => c.font_alt = Some(line_param("FONTALT", v, MAX_PATH_CHARS)?),
-        k if k.eq_ignore_ascii_case("QNEWTEMPLATE") => c.qnew_template = Some(line_param("QNEWTEMPLATE", v, MAX_PATH_CHARS)?),
         "fontFolders" => {
             let list = v
                 .as_array()
@@ -374,6 +381,7 @@ fn ui_json(app: &CadApp) -> Map<String, Value> {
     m.insert("interfaceLanguage".into(), json!(app.ui.interface_language.code()));
     m.insert("saveFormat".into(), json!(app.ui.save_format.as_str()));
     m.insert("systemCursor".into(), json!(app.ui.system_cursor));
+    m.insert("systemTitleBar".into(), json!(app.ui.system_title_bar));
     m.insert("historyLines".into(), json!(app.ui.history_lines));
     m.insert("modelBackground".into(), color_json(o.model_background));
     m.insert("paperBackground".into(), color_json(o.paper_background));
@@ -390,6 +398,7 @@ fn ui_json(app: &CadApp) -> Map<String, Value> {
     m.insert("rightClickEdit".into(), json!(o.right_click_edit.as_str()));
     m.insert("rightClickCommand".into(), json!(o.right_click_command.as_str()));
     m.extend(paths_json());
+    m.insert("checkUpdatesAtStart".into(), json!(o.check_updates_at_start));
     m
 }
 
@@ -398,7 +407,6 @@ fn paths_json() -> Map<String, Value> {
     use cadcraft_engine::cmd::plotters;
     let mut m = Map::new();
     m.insert("FONTALT".into(), json!(cadcraft_engine::fonts::ttf::font_alt()));
-    m.insert("QNEWTEMPLATE".into(), json!(cadcraft_engine::cmd::file::qnew_template()));
     m.insert("fontFolders".into(), json!(cadcraft_engine::fonts::ttf::font_dirs()));
     for f in cadcraft_engine::user_folders::Folder::ALL {
         m.insert(f.key().into(), json!(cadcraft_engine::user_folders::get(f)));
@@ -413,9 +421,6 @@ fn apply_paths(c: &UiChanges) {
     use cadcraft_engine::cmd::plotters;
     if let Some(f) = &c.font_alt {
         cadcraft_engine::fonts::ttf::set_font_alt(f);
-    }
-    if let Some(t) = &c.qnew_template {
-        cadcraft_engine::cmd::file::set_qnew_template(t);
     }
     if let Some(dirs) = &c.font_folders {
         cadcraft_engine::fonts::ttf::set_font_dirs(dirs);
@@ -436,7 +441,6 @@ fn apply_paths(c: &UiChanges) {
 /// it at startup).
 fn reset_paths() {
     use cadcraft_engine::cmd::plotters;
-    cadcraft_engine::cmd::file::set_qnew_template("");
     cadcraft_engine::fonts::ttf::set_font_dirs::<&str>(&[]);
     for f in cadcraft_engine::user_folders::Folder::ALL {
         let _ = cadcraft_engine::user_folders::set(f, "");
@@ -488,6 +492,9 @@ fn run_json(app: &mut CadApp, params: &Value) -> Result<Value, String> {
     if let Some(b) = ui.system_cursor {
         app.ui.system_cursor = b;
     }
+    if let Some(b) = ui.system_title_bar {
+        app.ui.system_title_bar = b;
+    }
     if let Some(n) = ui.history_lines {
         app.ui.history_lines = n;
     }
@@ -522,6 +529,9 @@ fn run_json(app: &mut CadApp, params: &Value) -> Result<Value, String> {
         app.options.time_sensitive_right_click = b;
     }
     apply_right_click(&mut app.options, &ui);
+    if let Some(b) = ui.check_updates_at_start {
+        app.options.check_updates_at_start = b;
+    }
     Ok(report(app))
 }
 
@@ -597,6 +607,7 @@ impl CadApp {
             "paths": paths_json(),
             "lastPlotDevice": cadcraft_engine::cmd::plotters::last_device(),
             "plotStamp": cadcraft_engine::cmd::plotstamp::profile(),
+            "checkUpdatesAtStart": self.options.check_updates_at_start,
         })
         .to_string()
     }
@@ -640,6 +651,7 @@ impl CadApp {
             "rightClickEdit",
             "rightClickCommand",
             "interfaceScale",
+            "checkUpdatesAtStart",
         ] {
             if let Some(value) = v.get(key) {
                 let _ = parse_ui(key, value, &mut c);
@@ -667,6 +679,9 @@ impl CadApp {
         apply_right_click(&mut self.options, &c);
         if let Some(n) = c.interface_scale {
             self.options.interface_scale = n;
+        }
+        if let Some(b) = c.check_updates_at_start {
+            self.options.check_updates_at_start = b;
         }
         restore_paths(&v);
     }

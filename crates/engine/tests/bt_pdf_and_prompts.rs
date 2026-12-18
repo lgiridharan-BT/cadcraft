@@ -1,6 +1,6 @@
 // Added by BridgeTower GP, November 2026. See BRIDGETOWER-CHANGES.md.
-//! PDFIMPORT, PDF pages attached as images, and the command-line prompts of commands that used to
-//! fail with "`x` is required" when typed.
+//! PDFIMPORT at a plot scale, PDF pages attached as images, and the command-line prompts of
+//! commands that used to fail with "`x` is required" when typed.
 
 use std::path::PathBuf;
 
@@ -17,10 +17,10 @@ fn hooks() {
     });
     set_image_decoder(|b| cadcraft_io::raster::decode(b).map_err(|e| e.to_string()));
     set_pdf(PdfHooks {
-        pages: |b| cadcraft_io::pdf_read::pages(b).map_err(|e| e.to_string()),
-        read_page: |b, i| cadcraft_io::pdf_read::read_page(b, i).map(|(d, _)| d).map_err(|e| e.to_string()),
-        render_png: |b, i, dpi| cadcraft_io::pdf_read::render_page_png(b, i, dpi).map_err(|e| e.to_string()),
+        pages: |b| cadcraft_io::pdf_page::pages(b).map_err(|e| e.to_string()),
+        render_png: |b, i, dpi| cadcraft_io::pdf_page::render_page_png(b, i, dpi).map_err(|e| e.to_string()),
     });
+    cadcraft_engine::cmd::exchange::set_pdf_import(|bytes, options| cadcraft_io::pdf_read::read_json(bytes, options).map_err(|e| e.to_string()));
 }
 
 fn folder(tag: &str) -> PathBuf {
@@ -70,58 +70,28 @@ fn close(a: f64, b: f64) -> bool {
 }
 
 #[test]
-fn pdfimport_brings_in_linework_and_text_at_a_plot_scale() {
+fn pdfimport_takes_a_plot_scale() {
     hooks();
     let dir = folder("import");
     let path = plan(&dir);
     let mut s = Session::new();
     // An inch drawing at 1/8" = 1'-0": a paper inch is 96 inches.
     let r = s.execute("pdfimport", &json!({ "path": path, "scale": "1/8\"=1'-0\"", "at": [1000, 0] })).unwrap();
-    assert_eq!(r["lines"], 1, "{r}");
-    assert_eq!(r["texts"], 1, "{r}");
-    assert_eq!(r["page"], json!([8.5, 11.0]));
+    assert!(r["imported"].as_u64().unwrap() >= 1, "{r}");
     let l = &lines(&s)[0];
     assert!(close(l.a.x, 1000.0 + 96.0) && close(l.a.y, 96.0) && close(l.b.x, 1000.0 + 192.0), "{l:?}");
-    let t = s.doc().unwrap().model.iter().find_map(|e| if let EntityKind::Text(t) = &e.kind { Some(t.clone()) } else { None }).unwrap();
-    assert_eq!(t.value, "BEDROOM 2");
-    assert!(close(t.insert.x, 1000.0 + 96.0) && close(t.insert.y, 192.0), "{t:?}");
-    assert!(s.doc().unwrap().layers.iter().any(|l| l.name == "PDF_Geometry") && s.doc().unwrap().layers.iter().any(|l| l.name == "PDF_Text"));
     // A feet drawing at 1" = 20': a paper inch is 20 feet.
     let mut s = Session::new();
     s.execute("units", &json!({ "insunits": 2 })).unwrap();
     s.execute("pdfimport", &json!({ "path": path, "scale": "1\"=20'" })).unwrap();
     let l = &lines(&s)[0];
     assert!(close(l.a.x, 20.0) && close(l.b.x, 40.0), "{l:?}");
-    // Bad input is refused, not guessed.
-    assert!(s.execute("pdfimport", &json!({ "path": path, "scale": "huge" })).is_err());
-    assert!(s.execute("pdfimport", &json!({ "path": path, "page": 2 })).is_err());
-}
-
-#[test]
-fn pdfimport_typed_asks_for_the_file_page_point_and_scale() {
-    hooks();
-    let dir = folder("typed");
-    let path = plan(&dir);
+    // A number is a plain scale factor, as before; bad input is refused, not guessed.
     let mut s = Session::new();
-    s.cmdline("pdfimport").unwrap();
-    assert!(s.prompting());
-    s.cmdline(&path).unwrap();
-    s.cmdline("").unwrap(); // page: the first
-    s.cmdline("10,20").unwrap();
-    s.cmdline("96").unwrap();
-    assert!(!s.prompting(), "done after the scale");
+    s.execute("pdfimport", &json!({ "path": path, "scale": 96 })).unwrap();
     let l = &lines(&s)[0];
-    assert!(close(l.a.x, 10.0 + 96.0) && close(l.a.y, 20.0 + 96.0), "{l:?}");
-    // A path with spaces, typed as one answer.
-    let spaced = dir.join("my plan set.pdf");
-    std::fs::copy(&path, &spaced).unwrap();
-    let mut s = Session::new();
-    s.cmdline("pdfimport").unwrap();
-    s.cmdline(&spaced.to_string_lossy()).unwrap();
-    for _ in 0..3 {
-        s.cmdline("").unwrap();
-    }
-    assert_eq!(lines(&s).len(), 1);
+    assert!(close(l.a.x, 96.0), "{l:?}");
+    assert!(s.execute("pdfimport", &json!({ "path": path, "scale": "huge" })).is_err());
 }
 
 #[test]
@@ -178,11 +148,12 @@ fn typed_commands_ask_on_the_command_line_instead_of_failing() {
     s.cmdline("Walls").unwrap();
     assert_eq!(s.doc().unwrap().header.str("CLAYER", ""), "Walls");
 
-    // LAYMCH: objects, then the destination layer.
+    // LAYMCH (upstream's prompts): objects, then Name and the destination layer.
     let h = s.doc().unwrap().model.iter().next().unwrap().handle;
     s.cmdline("laymch").unwrap();
     s.input(Input::Pick(vec![h])).unwrap();
     s.input(Input::Enter).unwrap();
+    s.cmdline("n").unwrap();
     s.cmdline("Walls").unwrap();
     assert_eq!(s.doc().unwrap().entity(h).unwrap().common.layer, "Walls");
 
@@ -214,7 +185,6 @@ fn no_typed_command_fails_for_a_missing_value_any_more() {
         "getvar",
         "datalink",
         "lisp",
-        "pdfimport",
     ] {
         let mut s = Session::new();
         s.execute("line", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();

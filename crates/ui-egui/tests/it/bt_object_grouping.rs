@@ -19,13 +19,17 @@ fn harness() -> (Harness<'static, CadApp>, Vec<Handle>) {
         let r = app.session.execute("line", &json!({ "points": [[0, y * 5], [10, y * 5]] })).unwrap();
         hs.push(Handle::parse_hex(r["handles"][0].as_str().unwrap()).unwrap());
     }
-    let mut h = Harness::builder().with_size(vec2(1400.0, 1000.0)).with_accessibility_check(false).build_ui_state(
-        |ui, app: &mut CadApp| {
-            app.logic(&ui.ctx().clone());
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1400.0, 1000.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            app,
+        );
     h.run_steps(3);
     (h, hs)
 }

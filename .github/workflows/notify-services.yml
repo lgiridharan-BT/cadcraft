@@ -1,0 +1,24 @@
+# Modified by BridgeTower GP, December 2026 (runs only in storytold/cadcraft). See BRIDGETOWER-CHANGES.md.
+name: Notify Services on Release Change
+
+on:
+  release:
+    types:
+      - published
+      - unpublished
+      - created
+      - edited
+      - deleted
+      - prereleased
+      - released
+
+permissions: {}
+
+jobs:
+  notify:
+    # BridgeTower GP: only upstream tells ArtCraft's services about its releases; the fork's
+    # bridgetower-latest release must not call storytold's workflow.
+    if: github.repository == 'storytold/cadcraft'
+    uses: storytold/craft-common-actions/.github/workflows/notify-services.yml@main
+    secrets:
+      ARTCRAFT_SERVICES_DISPATCH_TOKEN: ${{ secrets.ARTCRAFT_SERVICES_DISPATCH_TOKEN }}

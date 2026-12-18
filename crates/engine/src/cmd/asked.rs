@@ -47,8 +47,6 @@ pub(crate) const fn opt(key: &'static str, kind: Kind, message: &'static str) ->
 pub(crate) enum Show {
     /// The result's `message`, if it has one.
     Message,
-    /// `NAME = value` (GETVAR).
-    Variable,
     /// The whole result, as JSON.
     Result,
 }
@@ -117,12 +115,6 @@ impl Asked {
         match s.execute(self.command, &params) {
             Ok(r) => {
                 match self.show {
-                    Show::Variable => {
-                        let name = params.get("name").and_then(Value::as_str).unwrap_or_default().to_ascii_uppercase();
-                        let v = r.get("value").cloned().unwrap_or(r);
-                        let shown = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-                        s.echo(format!("{name} = {shown}"));
-                    }
                     Show::Message => {
                         if let Some(m) = r.get("message").and_then(Value::as_str) {
                             s.echo(m.to_string());
@@ -252,13 +244,10 @@ impl Interactive for Asked {
 
 pub(crate) const BASE: &[Q] = &[q("at", Kind::Point, "Enter base point")];
 pub(crate) const CLAYER: &[Q] = &[q("name", Kind::Text, "Enter new value for CLAYER (a layer name)")];
-pub(crate) const LAYMCH: &[Q] =
-    &[q("handles", Kind::Objects, "Select objects to be changed"), q("layer", Kind::Text, "Enter the destination layer's name")];
 pub(crate) const COLOR: &[Q] = &[q("color", Kind::Text, "Enter default object color (ByLayer, ByBlock, a name such as red, 1-255, or r,g,b)")];
 pub(crate) const LWEIGHT: &[Q] =
     &[q("lineweight", Kind::Text, "Enter default lineweight for new objects (millimetres, ByLayer, ByBlock or Default)")];
 pub(crate) const LIMITS: &[Q] = &[q("min", Kind::Point, "Specify lower left corner"), q("max", Kind::Point, "Specify upper right corner")];
-pub(crate) const GETVAR: &[Q] = &[q("name", Kind::Text, "Enter variable name")];
 pub(crate) const LISP: &[Q] = &[q("code", Kind::Text, "Enter an AutoLISP expression")];
 pub(crate) const DATALINK: &[Q] =
     &[q("handle", Kind::Object, "Select a table"), q("path", Kind::Text, "Enter the CSV or tab-separated file to link")];
@@ -270,12 +259,6 @@ pub(crate) const IMAGEATTACH: &[Q] = &[
     opt("page", Kind::Number, "Enter the PDF page number <1>"),
     opt("at", Kind::Point, "Specify insertion point <0,0>"),
     opt("width", Kind::Number, "Specify the width in drawing units <the image's own size>"),
-];
-pub(crate) const PDFIMPORT: &[Q] = &[
-    q("path", Kind::Text, "Enter the PDF file to import"),
-    opt("page", Kind::Number, "Enter the page number <1>"),
-    opt("at", Kind::Point, "Specify insertion point <0,0>"),
-    opt("scale", Kind::Text, "Enter scale: drawing units per paper inch, or a plot scale such as 1/8\"=1'-0\" or 1\"=20' <1>"),
 ];
 
 // ---------- units and plot scales ----------

@@ -34,13 +34,17 @@ fn designcenter_browses_and_adds_content() {
     std::fs::write(&lib_path, cadcraft_io::write(lib.doc().unwrap(), &lib_path).unwrap()).unwrap();
 
     let app = CadApp::new(Session::new(), Services::default());
-    let mut h = Harness::builder().with_size(vec2(1400.0, 1000.0)).with_accessibility_check(false).build_ui_state(
-        |ui, app: &mut CadApp| {
-            app.logic(&ui.ctx().clone());
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = Harness::builder()
+        .with_context_setup(cadcraft_ui_egui::framework::install_headless)
+        .with_size(vec2(1400.0, 1000.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            app,
+        );
     h.run_steps(3);
     h.state_mut().cmdline("adcenter");
     h.run_steps(3);

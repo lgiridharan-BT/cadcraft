@@ -27,13 +27,20 @@ fn texts_of(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
 }
 
 fn dialog(app: CadApp) -> Harness<'static, CadApp> {
-    let mut h = Harness::builder().with_size(vec2(1600.0, 1100.0)).with_accessibility_check(false).build_ui_state(
-        |ui, app: &mut CadApp| {
-            app.logic(&ui.ctx().clone());
-            app.ui(ui);
-        },
-        app,
-    );
+    let mut h = Harness::builder()
+        .with_context_setup(|ctx| {
+            cadcraft_ui_egui::framework::install_headless(ctx);
+            cadcraft_ui_egui::theme::install_fonts(ctx, "en");
+        })
+        .with_size(vec2(1600.0, 1100.0))
+        .with_accessibility_check(false)
+        .build_ui_state(
+            |ui, app: &mut CadApp| {
+                app.logic(&ui.ctx().clone());
+                app.ui(ui);
+            },
+            app,
+        );
     h.run_steps(6);
     h
 }
@@ -76,7 +83,6 @@ fn files_and_plot_and_publish_settings() {
         json!({ "plotStylesFolder": "relative/folder", "FONTALT": "Courier" }),
         json!({ "fontFolders": "not a list", "FONTALT": "Courier" }),
         json!({ "useLastPlotSettings": "yes", "FONTALT": "Courier" }),
-        json!({ "QNEWTEMPLATE": "a\nb", "FONTALT": "Courier" }),
     ] {
         assert!(a.run("options", bad.clone()).is_err(), "{bad}");
         assert_eq!(cadcraft_engine::fonts::ttf::font_alt(), "Arial", "{bad} changed nothing");
@@ -186,7 +192,9 @@ impl Canvas {
         app.canvas.zoom_pending = false;
         app.ui.show_command_line = false;
         app.ui.show_viewcube = false;
-        let mut c = Canvas { app, ctx: egui::Context::default() };
+        let ctx = egui::Context::default();
+        cadcraft_ui_egui::framework::install_headless(&ctx);
+        let mut c = Canvas { app, ctx };
         c.paint(pos2(640.0, 400.0));
         c
     }

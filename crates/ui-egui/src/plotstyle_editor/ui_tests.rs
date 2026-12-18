@@ -12,7 +12,8 @@ use crate::{CadApp, Services};
 
 fn harness(app: CadApp, shots: bool) -> Harness<'static, CadApp> {
     // The older Plot and Plot Style Manager dialogs have unnamed combo boxes; this test is about the editor.
-    let mut b = Harness::builder().with_size(vec2(1600.0, 1000.0)).with_accessibility_check(false);
+    let mut b =
+        Harness::builder().with_context_setup(crate::framework::install_headless).with_size(vec2(1600.0, 1000.0)).with_accessibility_check(false);
     if shots {
         b = b.wgpu();
     }
@@ -38,11 +39,11 @@ fn green_alone_everything_else_black_through_the_editor() {
     let mut s = Session::default();
     s.execute("stylesmanager", &json!({ "action": "new", "name": "office.ctb" })).unwrap();
     let mut app = CadApp::new(s, Services::default());
-    // Plot Style Manager ▸ Edit...
+    // Plot Style Manager ▸ Table Editor...
     app.ui.dialog = Some("stylesmanager".into());
     let mut h = harness(app, shots);
     h.run_steps(4);
-    h.get_by_label("Edit...").click();
+    h.get_by_label("Table Editor...").click();
     h.run_steps(4);
     assert!(super::is_open(&h.ctx), "the editor opened");
     shot(&mut h, "pste-0-from-the-manager.png");
@@ -90,7 +91,7 @@ fn green_alone_everything_else_black_through_the_editor() {
 }
 
 #[test]
-fn edit_from_the_plot_dialog_and_cancel_keeps_the_table() {
+fn edit_from_the_plot_dialog_through_the_manager_and_cancel() {
     let mut s = Session::default();
     s.execute("line", &json!({ "points": [[0, 0], [10, 0]] })).unwrap();
     s.execute("pagesetup", &json!({ "layout": "Layout1", "plotStyleTable": "monochrome.ctb" })).unwrap();
@@ -99,14 +100,14 @@ fn edit_from_the_plot_dialog_and_cancel_keeps_the_table() {
     app.ui.dialog = Some("plot".into());
     let mut h = harness(app, false);
     h.run_steps(4);
-    // The Plot dialog's Edit... next to the plot style table.
-    let edits = h.query_all_by_label("Edit...").count();
-    assert!(edits >= 1);
+    // The Plot dialog's Edit... next to the plot style table opens the Plot Style Manager on it,
+    // and its Table Editor... opens the editor.
     h.query_all_by_label("Edit...").last().unwrap().click();
     h.run_steps(4);
-    let e = super::state(&h.ctx).expect("the editor opened over the Plot dialog");
+    h.get_by_label("Table Editor...").click();
+    h.run_steps(4);
+    let e = super::state(&h.ctx).expect("the editor opened");
     assert!(e.table.name.ends_with(".ctb"));
-    assert_eq!(h.state().ui.dialog.as_deref(), Some("plot"), "the Plot dialog stays open under it");
     h.query_all_by_label("Color_5").last().unwrap().click();
     h.run_steps(2);
     h.query_all_by_label("Cancel").last().unwrap().click();
